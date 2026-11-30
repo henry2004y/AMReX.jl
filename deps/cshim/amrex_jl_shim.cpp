@@ -118,6 +118,7 @@ amrex::Interpolater* get_interpolater(int interp_type) {
         case 1: return &amrex::node_bilinear_interp;
         case 2: return &amrex::pc_interp;
         case 3: return &amrex::quadratic_interp;
+        case 4: return &amrex::face_divfree_interp;
         default: return &amrex::cell_cons_interp;
     }
 }
@@ -2128,6 +2129,64 @@ JLCXX_MODULE define_julia_module(jlcxx::Module& mod) {
         amrex::Vector<amrex::Real> ft_vec{ft};
         amrex::Interpolater* mapper = get_interpolater(interp_type);
         amrex::FillPatchTwoLevels(*dst.mf, time, cmf_vec, ct, fmf_vec, ft_vec,
+                                  scomp, dcomp, ncomp, cgeom.geom, fgeom.geom,
+                                  cphysbc, 0, fphysbc, 0,
+                                  amrex::IntVect(rx, ry, rz), mapper, bcs, 0);
+    });
+
+    mod.method("interp_faces_from_coarse_to_fine!", [](JlMultiFab& cx, JlMultiFab& cy, JlMultiFab& cz,
+                                                       JlMultiFab& fx, JlMultiFab& fy, JlMultiFab& fz,
+                                                       int icomp, int ncomp,
+                                                       int rx, int ry, int rz,
+                                                       const JlGeometry& cgeom,
+                                                       const JlGeometry& fgeom,
+                                                       int interp_type, int nghost) {
+        amrex::MultiFab fx_a(*fx.mf, amrex::make_alias, icomp, ncomp);
+        amrex::MultiFab fy_a(*fy.mf, amrex::make_alias, icomp, ncomp);
+        amrex::MultiFab fz_a(*fz.mf, amrex::make_alias, icomp, ncomp);
+        amrex::MultiFab cx_a(*cx.mf, amrex::make_alias, icomp, ncomp);
+        amrex::MultiFab cy_a(*cy.mf, amrex::make_alias, icomp, ncomp);
+        amrex::MultiFab cz_a(*cz.mf, amrex::make_alias, icomp, ncomp);
+        amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM> f_arr{&fx_a, &fy_a, &fz_a};
+        amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM> c_arr{&cx_a, &cy_a, &cz_a};
+        int lo_bc[3] = {amrex::BCType::int_dir, amrex::BCType::int_dir, amrex::BCType::int_dir};
+        int hi_bc[3] = {amrex::BCType::int_dir, amrex::BCType::int_dir, amrex::BCType::int_dir};
+        amrex::Array<amrex::Vector<amrex::BCRec>, AMREX_SPACEDIM> bcs;
+        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+            bcs[d].assign(ncomp, amrex::BCRec(lo_bc, hi_bc));
+        }
+        amrex::Array<PhysBCFunctNoOpFab<amrex::FArrayBox>, AMREX_SPACEDIM> cphysbc, fphysbc;
+        amrex::Interpolater* mapper = get_interpolater(interp_type);
+        int ng_eff = std::max(nghost, std::max(fx.mf->nGrow(), std::max(fy.mf->nGrow(), fz.mf->nGrow())));
+        amrex::InterpFromCoarseLevel(f_arr, amrex::IntVect(ng_eff), 0.0, c_arr, 0, 0, ncomp,
+                                     cgeom.geom, fgeom.geom, cphysbc, 0, fphysbc, 0,
+                                     amrex::IntVect(rx, ry, rz), mapper, bcs, 0);
+    });
+
+    mod.method("fill_patch_faces_two_levels!", [](JlMultiFab& dx_mf, JlMultiFab& dy_mf, JlMultiFab& dz_mf,
+                                                   double time,
+                                                   JlMultiFab& cx, JlMultiFab& cy, JlMultiFab& cz,
+                                                   JlMultiFab& fx, JlMultiFab& fy, JlMultiFab& fz,
+                                                   int scomp, int dcomp, int ncomp,
+                                                   const JlGeometry& cgeom, const JlGeometry& fgeom,
+                                                   int rx, int ry, int rz, int interp_type) {
+        amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM> dst_arr{dx_mf.mf.get(), dy_mf.mf.get(), dz_mf.mf.get()};
+        amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>> cmf_vec{
+            {cx.mf.get(), cy.mf.get(), cz.mf.get()}
+        };
+        amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>> fmf_vec{
+            {fx.mf.get(), fy.mf.get(), fz.mf.get()}
+        };
+        amrex::Vector<amrex::Real> ct{time}, ft{time};
+        int lo_bc[3] = {amrex::BCType::int_dir, amrex::BCType::int_dir, amrex::BCType::int_dir};
+        int hi_bc[3] = {amrex::BCType::int_dir, amrex::BCType::int_dir, amrex::BCType::int_dir};
+        amrex::Array<amrex::Vector<amrex::BCRec>, AMREX_SPACEDIM> bcs;
+        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+            bcs[d].assign(ncomp, amrex::BCRec(lo_bc, hi_bc));
+        }
+        amrex::Array<PhysBCFunctNoOpFab<amrex::FArrayBox>, AMREX_SPACEDIM> cphysbc, fphysbc;
+        amrex::Interpolater* mapper = get_interpolater(interp_type);
+        amrex::FillPatchTwoLevels(dst_arr, time, cmf_vec, ct, fmf_vec, ft,
                                   scomp, dcomp, ncomp, cgeom.geom, fgeom.geom,
                                   cphysbc, 0, fphysbc, 0,
                                   amrex::IntVect(rx, ry, rz), mapper, bcs, 0);

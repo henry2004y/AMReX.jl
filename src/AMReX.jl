@@ -418,13 +418,13 @@ export surrounding_nodes, enclosed_cells, grow, coarsen, refine, shift, intersec
 export JlRealBox, JlRealBoxAllocated, RealBox
 export JlGeometry, JlGeometryAllocated, Geometry, cell_size, inv_cell_size, prob_lo, prob_hi, domain, prob_domain, is_periodic
 export cell_sizes, inv_cell_sizes, prob_lo_tuple, prob_hi_tuple
-export JlBoxArray, JlBoxArrayAllocated, BoxArray, max_size!, convert_to_nodal, nodal_box_array, face_box_array, get_box, contains_cell, coarsenable
+export JlBoxArray, JlBoxArrayAllocated, BoxArray, max_size!, convert_to_nodal, nodal_box_array, face_box_array, edge_box_array, get_box, contains_cell, coarsenable
 export JlDistributionMapping, JlDistributionMappingAllocated, DistributionMapping, get_rank, make_knapsack_dmap, make_sfc_dmap
 
 export JlMultiFab, JlMultiFabAllocated, MultiFab, JliMultiFab, JliMultiFabAllocated, iMultiFab
 export JlMFIter, JlMFIterAllocated, MFIterHandle, TileHandle, Array4View
 export n_comp, n_grow, local_size, box_array, dmap
-export allocate_cell_mf, allocate_face_mf, allocate_node_mf, allocate_cell_imf, allocate_node_imf
+export allocate_cell_mf, allocate_face_mf, allocate_edge_mf, allocate_node_mf, allocate_cell_imf, allocate_node_imf
 export ScratchMultiFabPool, checkout_scratch_mf!, release_scratch_mf!, with_scratch_mf!, invalidate_scratch_pool!
 export set_val!, set_val_comp!, plus_val!, mult_val!, add_from!, copy_from!, parallel_copy_from!, parallel_copy!
 export copy!, plus!, scale!, saxpy!, lincomb!, dot_mf
@@ -434,7 +434,7 @@ export is_valid, next!, close!, index, grid_index, local_tile_index, valid_box, 
 export fab_lo, fab_hi, ifab_lo, ifab_hi, tfab_lo, tfab_hi, array4, iarray4, tag_array4, each_fab, each_fab_threaded
 
 export JlAmrCore, JlAmrCoreAllocated, AmrCore, build_amrcore, cache_level_geometries, n_levels, cell_center
-export InterpType, CellConservativeLinear, NodeBilinear, PiecewiseConstant, CellQuadratic
+export InterpType, CellConservativeLinear, NodeBilinear, PiecewiseConstant, CellQuadratic, FaceDivFree
 export MathBCType, BCBogus, BCReflectOdd, BCIntDir, BCReflectEven, BCFOExtrap, BCExtDir, BCHOExtrap, BCHOExtrapCC, BCExtDirCC
 export JlBCRec, JlBCRecAllocated, BCRec, set_lo!, set_hi!, fill_domain_boundary!
 export JlTagBoxArray, JlTagBoxArrayAllocated, TagBoxArray, TagBoxArrayHandle, TagVal, TagClear, TagBuf, TagSet

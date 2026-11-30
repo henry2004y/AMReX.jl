@@ -10,12 +10,14 @@ AMReX coarse-to-fine spatial interpolation schemes:
 - `NodeBilinear = 1`: Bilinear/trilinear nodal interpolation (`amrex::node_bilinear_interp`).
 - `PiecewiseConstant = 2`: Piecewise-constant cell-centered injection (`amrex::pc_interp`).
 - `CellQuadratic = 3`: Quadratic cell-centered interpolation (`amrex::quadratic_interp`).
+- `FaceDivFree = 4`: Divergence-preserving interpolation on face-centered vector fields (`amrex::face_divfree_interp`).
 """
 @enum InterpType::Int32 begin
     CellConservativeLinear = 0
     NodeBilinear = 1
     PiecewiseConstant = 2
     CellQuadratic = 3
+    FaceDivFree = 4
 end
 
 """
@@ -345,6 +347,24 @@ function interp_from_coarse_to_fine!(
     return fine
 end
 
+function interp_from_coarse_to_fine!(
+        coarse::NTuple{3, JlMultiFab}, fine::NTuple{3, JlMultiFab},
+        icomp::Integer, ncomp::Integer,
+        ref_ratio::NTuple{3, Integer},
+        cgeom::JlGeometry, fgeom::JlGeometry,
+        interp::InterpType = FaceDivFree,
+        nghost::Integer = 0,
+    )
+    rx, ry, rz = Int32.(ref_ratio)
+    interp_faces_from_coarse_to_fine!(
+        coarse[1], coarse[2], coarse[3],
+        fine[1], fine[2], fine[3],
+        Int32(icomp), Int32(ncomp),
+        rx, ry, rz, cgeom, fgeom, Int32(interp), Int32(nghost),
+    )
+    return fine
+end
+
 """
     fill_patch_single_level!(dst::JlMultiFab, time::Real, src::JlMultiFab,
                              scomp::Integer, dcomp::Integer, ncomp::Integer,
@@ -470,6 +490,25 @@ function fill_patch_two_levels!(
             Float64(val_hi[1]), Float64(val_hi[2]), Float64(val_hi[3])
         )
     end
+    return dst
+end
+
+function fill_patch_two_levels!(
+        dst::NTuple{3, JlMultiFab}, time::Real,
+        cmf::NTuple{3, JlMultiFab}, fmf::NTuple{3, JlMultiFab},
+        scomp::Integer, dcomp::Integer, ncomp::Integer,
+        cgeom::JlGeometry, fgeom::JlGeometry,
+        ref_ratio::NTuple{3, Integer},
+        interp::InterpType = FaceDivFree,
+    )
+    rx, ry, rz = Int32.(ref_ratio)
+    fill_patch_faces_two_levels!(
+        dst[1], dst[2], dst[3], Float64(time),
+        cmf[1], cmf[2], cmf[3],
+        fmf[1], fmf[2], fmf[3],
+        Int32(scomp), Int32(dcomp), Int32(ncomp),
+        cgeom, fgeom, rx, ry, rz, Int32(interp),
+    )
     return dst
 end
 
@@ -791,6 +830,43 @@ function allocate_face_mf(
     )::JlMultiFabAllocated
     l = Int32(lev)
     mf = MultiFab(face_box_array(amr, lev, dir), dmap(amr, l), ncomp, nghost)
+    set_val!(mf, init_val)
+    return mf
+end
+
+"""
+    edge_box_array(ba::JlBoxArray, dir::Integer) -> JlBoxArrayAllocated
+    edge_box_array(amr::JlAmrCore, lev::Integer, dir::Integer) -> JlBoxArrayAllocated
+
+Return an edge-centered `BoxArray` aligned with 1-based axis `dir` (`1 => x`-edges,
+nodal in `(y, z)`; `2 => y`-edges, nodal in `(x, z)`; `3 => z`-edges, nodal in `(x, y)`).
+"""
+@inline function edge_box_array(ba::JlBoxArray, dir::Integer)
+    if dir == 1
+        return nodal_box_array(ba; dirs = (false, true, true))
+    elseif dir == 2
+        return nodal_box_array(ba; dirs = (true, false, true))
+    elseif dir == 3
+        return nodal_box_array(ba; dirs = (true, true, false))
+    end
+    throw(ArgumentError("edge_box_array direction must be 1, 2, or 3 (got $dir)"))
+end
+
+@inline function edge_box_array(amr::JlAmrCore, lev::Integer, dir::Integer)
+    return edge_box_array(box_array(amr, Int32(lev)), dir)
+end
+
+"""
+    allocate_edge_mf(amr::JlAmrCore, lev::Integer, dir::Integer, ncomp::Integer, nghost = 0; init_val = 0.0) -> JlMultiFabAllocated
+
+Allocate a `dir`-edge-centered `MultiFab` on level `lev` of `amr` and initialize to `init_val`.
+"""
+function allocate_edge_mf(
+        amr::JlAmrCore, lev::Integer, dir::Integer, ncomp::Integer, nghost::Union{Integer, NTuple{3, Integer}} = 0;
+        init_val::Float64 = 0.0,
+    )::JlMultiFabAllocated
+    l = Int32(lev)
+    mf = MultiFab(edge_box_array(amr, lev, dir), dmap(amr, l), ncomp, nghost)
     set_val!(mf, init_val)
     return mf
 end

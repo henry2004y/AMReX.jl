@@ -222,6 +222,73 @@ end
 
             reflux!(efr, (Bx_c, By_c, Bz_c))
             @test norm0(Bx_c, Int32(0), Int32(0)) >= 0.0
+
+            # 4. allocate_edge_mf & FaceDivFree divergence-preserving coarse-to-fine prolongation
+            Ex_e = allocate_edge_mf(amr, 0, 1, 1)
+            @test !is_nodal(get_box(box_array(Ex_e), 0), Int32(0))
+            @test is_nodal(get_box(box_array(Ex_e), 0), Int32(1))
+            @test is_nodal(get_box(box_array(Ex_e), 0), Int32(2))
+
+            amr3 = AmrCore(RealBox(0.0, 0.0, 0.0, 8.0, 8.0, 8.0), (8, 8, 8); max_level = 1, max_grid_size = (8, 8, 8), blocking_factor = (4, 4, 4))
+            add_refine_box!(amr3, Int32(0), 2.0, 2.0, 2.0, 6.0, 6.0, 6.0)
+            init_from_scratch!(amr3, 0.0)
+            gc0 = geom(amr3, Int32(0)); gf1 = geom(amr3, Int32(1))
+            rr3 = ref_ratio_tuple(amr3, 0)
+            # Divergent-free B_c = curl(0, 0, Az(x, y)) = (∂Az/∂y, -∂Az/∂x, 0) using discrete edge Az
+            Bc = (
+                allocate_face_mf(amr3, 0, 1, 1, 1),
+                allocate_face_mf(amr3, 0, 2, 1, 1),
+                allocate_face_mf(amr3, 0, 3, 1, 1),
+            )
+            plo_c = prob_lo_tuple(gc0); dx_c = cell_sizes(gc0)
+            Az_fn(x, y) = sin(2pi * x / 8.0) * sin(2pi * y / 8.0)
+            each_fab(Bc[1]; tiling = false) do _, vbx, ax_arr
+                rx, ry, rz = bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    xf = plo_c[1] + i * dx_c[1]
+                    y0 = plo_c[2] + j * dx_c[2]; y1 = y0 + dx_c[2]
+                    ax_arr[i, j, k, 1] = (Az_fn(xf, y1) - Az_fn(xf, y0)) / dx_c[2]
+                end
+            end
+            each_fab(Bc[2]; tiling = false) do _, vbx, ay_arr
+                rx, ry, rz = bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    x0 = plo_c[1] + i * dx_c[1]; x1 = x0 + dx_c[1]
+                    yf = plo_c[2] + j * dx_c[2]
+                    ay_arr[i, j, k, 1] = -(Az_fn(x1, yf) - Az_fn(x0, yf)) / dx_c[1]
+                end
+            end
+            fill_boundary!(Bc[1], gc0); fill_boundary!(Bc[2], gc0); fill_boundary!(Bc[3], gc0)
+
+            Bf = (
+                allocate_face_mf(amr3, 1, 1, 1, 0),
+                allocate_face_mf(amr3, 1, 2, 1, 0),
+                allocate_face_mf(amr3, 1, 3, 1, 0),
+            )
+            interp_from_coarse_to_fine!(Bc, Bf, 0, 1, rr3, gc0, gf1, FaceDivFree, 0)
+            dx_f = cell_sizes(gf1)
+            max_div_f = 0.0
+            state3_f = allocate_cell_mf(amr3, 1, 1, 0)
+            each_fab(state3_f; tiling = false) do mfi, vbx, _
+                bx_a = array4(Bf[1], mfi); by_a = array4(Bf[2], mfi); bz_a = array4(Bf[3], mfi)
+                rx, ry, rz = bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    d = (bx_a[i + 1, j, k, 1] - bx_a[i, j, k, 1]) / dx_f[1] +
+                        (by_a[i, j + 1, k, 1] - by_a[i, j, k, 1]) / dx_f[2] +
+                        (bz_a[i, j, k + 1, 1] - bz_a[i, j, k, 1]) / dx_f[3]
+                    max_div_f = max(max_div_f, abs(d))
+                end
+            end
+            @test parallel_reduce_max_real(max_div_f) < 1.0e-13
+
+            # Regression test: fine face MFs with nghost = 1 must not OOB even when nghost = 0 is passed
+            Bf_g1 = (
+                allocate_face_mf(amr3, 1, 1, 1, 1),
+                allocate_face_mf(amr3, 1, 2, 1, 1),
+                allocate_face_mf(amr3, 1, 3, 1, 1),
+            )
+            interp_from_coarse_to_fine!(Bc, Bf_g1, 0, 1, rr3, gc0, gf1, FaceDivFree, 0)
+            @test max_val(Bf_g1[1], Int32(0), Int32(0)) ≈ max_val(Bf[1], Int32(0), Int32(0))
         end
     end
 end
