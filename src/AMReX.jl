@@ -79,6 +79,30 @@ const _FN_MPI_ISEND_BYTES = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_MPI_WAITALL = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_MPI_ALLGATHER_BYTES = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_SET_OMP_NUM_THREADS = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_REAL_SIZEOF = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_PARTICLE_REAL_SIZEOF = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_GPU_DEVICE_ID = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_GPU_STREAM_SYNC = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_GPU_STREAM_PTR = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_SET_EXTERNAL_GPU_STREAM = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_RESET_EXTERNAL_GPU_STREAM = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_ARENA_FREE_UNUSED = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_GPU_AWARE_MPI = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_DEVICE_ACCESSIBLE_IMF = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_DEVICE_ACCESSIBLE_TB = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_DEVICE_ACCESSIBLE_TB_RAW = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_DEVICE_ACCESSIBLE_PC = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_COPY_MF_D2H = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_COPY_MF_H2D = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_COPY_IMF_D2H = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_COPY_IMF_H2D = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_MF_BATCH_FILL = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IMF_BATCH_FILL = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_DENSEBINS_NUM_BINS = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_DENSEBINS_NUM_ITEMS = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_DENSEBINS_OFFSETS_PTR = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_DENSEBINS_PERM_PTR = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_DENSEBINS_IS_DEVICE = Ref{Ptr{Cvoid}}(C_NULL)
 
 const _MPI_REQ_SIZE = Ref{Int}(0)
 
@@ -94,12 +118,24 @@ function _shim_scratch_dir(amrex_prefix::Union{Nothing, String})
     h = 0xcbf29ce484222325
     amrex_dir = amrex_prefix !== nothing ? amrex_prefix : (AMReX_jll.is_available() ? AMReX_jll.artifact_dir : "")
     cxx = get(ENV, "CXX", "g++")
+    nvcc = get(ENV, "NVCC", "nvcc")
+    nvcc_ccbin = get(ENV, "NVCC_CCBIN", "")
+    cuda_arch = get(ENV, "AMREX_CUDA_ARCH", "")
     cxxwrap_dir = CxxWrap.prefix_path()
-    meta = "$(VERSION.major).$(VERSION.minor)|$(amrex_dir)|$(cxxwrap_dir)|$(cxx)|$(Sys.ARCH)|$(Sys.KERNEL)|"
+    meta = "$(VERSION.major).$(VERSION.minor)|$(amrex_dir)|$(cxxwrap_dir)|$(cxx)|$(nvcc)|$(nvcc_ccbin)|$(cuda_arch)|$(Sys.ARCH)|$(Sys.KERNEL)|"
     h = _fnv1a64_update(h, codeunits(meta))
-    for relpath in ("deps/cshim/amrex_jl_shim.cpp", "src/build_cshim.jl")
+    for relpath in (
+            "deps/cshim/amrex_jl_core.hpp",
+            "deps/cshim/amrex_jl_core.cu",
+            "deps/cshim/amrex_jl_cxxwrap.cpp",
+            "src/build_cshim.jl",
+        )
         p = joinpath(@__DIR__, "..", relpath)
         isfile(p) && (h = _fnv1a64_update(h, read(p)))
+    end
+    if !isempty(amrex_dir)
+        cfg = joinpath(amrex_dir, "include", "AMReX_Config_3D.H")
+        isfile(cfg) && (h = _fnv1a64_update(h, read(cfg)))
     end
     key = "cshim-jl$(VERSION.major).$(VERSION.minor)-$(string(h; base = 16, pad = 16))"
     return @get_scratch!(key)
@@ -196,6 +232,30 @@ function _resolve_c_symbols!(h::Ptr{Cvoid})
     _FN_MPI_WAITALL[] = Libdl.dlsym(h, :amrex_jl_mpi_waitall)
     _FN_MPI_ALLGATHER_BYTES[] = Libdl.dlsym(h, :amrex_jl_mpi_allgather_bytes)
     _FN_SET_OMP_NUM_THREADS[] = Libdl.dlsym(h, :amrex_jl_set_omp_num_threads)
+    _FN_REAL_SIZEOF[] = Libdl.dlsym(h, :amrex_jl_real_sizeof)
+    _FN_PARTICLE_REAL_SIZEOF[] = Libdl.dlsym(h, :amrex_jl_particle_real_sizeof)
+    _FN_GPU_DEVICE_ID[] = Libdl.dlsym(h, :amrex_jl_gpu_device_id)
+    _FN_GPU_STREAM_SYNC[] = Libdl.dlsym(h, :amrex_jl_gpu_stream_sync)
+    _FN_GPU_STREAM_PTR[] = Libdl.dlsym(h, :amrex_jl_gpu_stream_ptr)
+    _FN_SET_EXTERNAL_GPU_STREAM[] = Libdl.dlsym(h, :amrex_jl_set_external_gpu_stream)
+    _FN_RESET_EXTERNAL_GPU_STREAM[] = Libdl.dlsym(h, :amrex_jl_reset_external_gpu_stream)
+    _FN_ARENA_FREE_UNUSED[] = Libdl.dlsym(h, :amrex_jl_arena_free_unused)
+    _FN_GPU_AWARE_MPI[] = Libdl.dlsym(h, :amrex_jl_gpu_aware_mpi)
+    _FN_IS_DEVICE_ACCESSIBLE_IMF[] = Libdl.dlsym(h, :amrex_jl_is_device_accessible_imf)
+    _FN_IS_DEVICE_ACCESSIBLE_TB[] = Libdl.dlsym(h, :amrex_jl_is_device_accessible_tb)
+    _FN_IS_DEVICE_ACCESSIBLE_TB_RAW[] = Libdl.dlsym(h, :amrex_jl_is_device_accessible_tb_raw)
+    _FN_IS_DEVICE_ACCESSIBLE_PC[] = Libdl.dlsym(h, :amrex_jl_is_device_accessible_pc)
+    _FN_COPY_MF_D2H[] = Libdl.dlsym(h, :amrex_jl_copy_mf_d2h)
+    _FN_COPY_MF_H2D[] = Libdl.dlsym(h, :amrex_jl_copy_mf_h2d)
+    _FN_COPY_IMF_D2H[] = Libdl.dlsym(h, :amrex_jl_copy_imf_d2h)
+    _FN_COPY_IMF_H2D[] = Libdl.dlsym(h, :amrex_jl_copy_imf_h2d)
+    _FN_MF_BATCH_FILL[] = Libdl.dlsym(h, :amrex_jl_mf_batch_fill)
+    _FN_IMF_BATCH_FILL[] = Libdl.dlsym(h, :amrex_jl_imf_batch_fill)
+    _FN_DENSEBINS_NUM_BINS[] = Libdl.dlsym(h, :amrex_jl_densebins_num_bins)
+    _FN_DENSEBINS_NUM_ITEMS[] = Libdl.dlsym(h, :amrex_jl_densebins_num_items)
+    _FN_DENSEBINS_OFFSETS_PTR[] = Libdl.dlsym(h, :amrex_jl_densebins_offsets_ptr)
+    _FN_DENSEBINS_PERM_PTR[] = Libdl.dlsym(h, :amrex_jl_densebins_perm_ptr)
+    _FN_DENSEBINS_IS_DEVICE[] = Libdl.dlsym(h, :amrex_jl_densebins_is_device)
     _MPI_REQ_SIZE[] = Int(@ccall $(_FN_MPI_REQUEST_SIZEOF[])()::Int32)
     return nothing
 end
@@ -209,6 +269,7 @@ include("mlmg.jl")
 include("particles.jl")
 include("io.jl")
 include("mpi_vector.jl")
+include("gpu.jl")
 
 function __init__()
     # Only load AMReX_jll library directories when using the default JLL build
@@ -243,12 +304,23 @@ Return `true` when `mf` resides in GPU/device-accessible AMReX memory under an a
 @inline is_device_accessible(mf::JlMultiFab)::Bool =
     (@ccall $(_FN_IS_DEVICE_ACCESSIBLE[])(mf.cpp_object::Ptr{Cvoid})::UInt8) != 0
 
-# Extension hooks implemented by AMReXCUDAExt when CUDA.jl is loaded
-function device_array4 end
-function sync_amrex_gpu_stream! end
+# Extension hooks implemented by AMReXCUDAExt (in ext/) and C-ABI stream sync in gpu.jl
+# (device_array4, device_iarray4, device_soa_views, device_bin_views, sync_julia_stream!, with_julia_stream)
 
 # ABI-portable MPI point-to-point & collective helpers on AMReX's communicator
 const PARALLEL_ANY_SOURCE = Int32(-1)
+
+@inline _mpi_ptr_to_cvoid(p::Ptr) = Ptr{Cvoid}(p)
+@inline function _mpi_ptr_to_cvoid(p)
+    amrex_gpu_aware_mpi() || throw(
+        ArgumentError(
+            "Passing a non-host pointer ($(typeof(p))) to AMReX MPI requires GPU-aware MPI " *
+                "(`amrex_init(; use_gpu_aware_mpi = true)` on a GPU-aware MPI build). " *
+                "Stage to a host buffer when `amrex_gpu_aware_mpi()` is false.",
+        ),
+    )
+    return Ptr{Cvoid}(UInt(p))
+end
 
 """
     MPIRequestBuffer(capacity::Integer = 0)
@@ -294,9 +366,10 @@ at 1-based request slot `req_idx`. Pass `PARALLEL_ANY_SOURCE` (`-1`) to accept a
     isbitstype(T) || throw(ArgumentError("parallel_irecv! requires an isbits element type, got $T"))
     nbytes = Int64(n) * Int64(sizeof(T))
     0 <= nbytes <= typemax(Int32) || throw(ArgumentError("parallel_irecv! byte count $nbytes exceeds 32-bit MPI limit"))
+    ptr = _mpi_ptr_to_cvoid(pointer(buf))
     GC.@preserve buf reqs begin
         @ccall $(_FN_MPI_IRECV_BYTES[])(
-            pointer(buf)::Ptr{Cvoid}, nbytes::Int64, Int32(src_rank)::Int32, Int32(tag)::Int32,
+            ptr::Ptr{Cvoid}, nbytes::Int64, Int32(src_rank)::Int32, Int32(tag)::Int32,
             pointer(reqs.bytes)::Ptr{Cvoid}, Int32(req_idx - 1)::Int32
         )::Cvoid
     end
@@ -318,9 +391,10 @@ at 1-based request slot `req_idx`.
     isbitstype(T) || throw(ArgumentError("parallel_isend! requires an isbits element type, got $T"))
     nbytes = Int64(n) * Int64(sizeof(T))
     0 <= nbytes <= typemax(Int32) || throw(ArgumentError("parallel_isend! byte count $nbytes exceeds 32-bit MPI limit"))
+    ptr = _mpi_ptr_to_cvoid(pointer(buf))
     GC.@preserve buf reqs begin
         @ccall $(_FN_MPI_ISEND_BYTES[])(
-            pointer(buf)::Ptr{Cvoid}, nbytes::Int64, Int32(dst_rank)::Int32, Int32(tag)::Int32,
+            ptr::Ptr{Cvoid}, nbytes::Int64, Int32(dst_rank)::Int32, Int32(tag)::Int32,
             pointer(reqs.bytes)::Ptr{Cvoid}, Int32(req_idx - 1)::Int32
         )::Cvoid
     end
@@ -353,9 +427,11 @@ Gather `n_per_rank` elements of `isbits` type `T` from every rank in `AMReX`'s c
     isbitstype(T) || throw(ArgumentError("parallel_allgather! requires an isbits element type, got $T"))
     nbytes = Int64(n_per_rank) * Int64(sizeof(T))
     0 <= nbytes <= typemax(Int32) || throw(ArgumentError("parallel_allgather! byte count $nbytes exceeds 32-bit MPI limit"))
+    sptr = _mpi_ptr_to_cvoid(pointer(sendbuf))
+    rptr = _mpi_ptr_to_cvoid(pointer(recvbuf))
     GC.@preserve sendbuf recvbuf begin
         @ccall $(_FN_MPI_ALLGATHER_BYTES[])(
-            pointer(sendbuf)::Ptr{Cvoid}, pointer(recvbuf)::Ptr{Cvoid}, nbytes::Int64
+            sptr::Ptr{Cvoid}, rptr::Ptr{Cvoid}, nbytes::Int64
         )::Cvoid
     end
     return recvbuf
@@ -373,11 +449,33 @@ function set_omp_num_threads!(n::Integer)
 end
 
 """
-    amrex_init(verbose::Bool=false)
+    amrex_init(; use_parmparse=false, arena_init_size=nothing, arena_release_threshold=nothing,
+                 use_gpu_aware_mpi=nothing, managed_arena=false)
 
-Initialize the AMReX runtime and MPI communicator if not already initialized.
+Initialize the AMReX runtime and MPI communicator if not already initialized. Optional
+keyword arguments configure AMReX's GPU arena and MPI behavior via `ParmParse` before
+`amrex::Initialize`:
+- `use_parmparse`: enable AMReX command-line `ParmParse` parsing.
+- `arena_init_size`: initial bytes reserved in `The_Arena` (`amrex.the_arena_init_size`).
+- `arena_release_threshold`: byte threshold for releasing unused arena blocks (`amrex.the_arena_release_threshold`).
+- `use_gpu_aware_mpi`: override `amrex.use_gpu_aware_mpi` (`true`/`false`).
+- `managed_arena`: prefer managed memory for `The_Arena` (`amrex.the_arena_is_managed=1`).
 """
-amrex_init() = amrex_init(false)
+function amrex_init(;
+        use_parmparse::Bool = false,
+        arena_init_size::Union{Nothing, Integer} = nothing,
+        arena_release_threshold::Union{Nothing, Integer} = nothing,
+        use_gpu_aware_mpi::Union{Nothing, Bool} = nothing,
+        managed_arena::Bool = false,
+    )
+    return amrex_init_with_options(
+        use_parmparse,
+        arena_init_size === nothing ? Int64(-1) : Int64(arena_init_size),
+        arena_release_threshold === nothing ? Int64(-1) : Int64(arena_release_threshold),
+        use_gpu_aware_mpi === nothing ? Int32(-1) : Int32(use_gpu_aware_mpi ? 1 : 0),
+        managed_arena,
+    )
+end
 
 """
     ensure_amrex_init()
@@ -405,13 +503,19 @@ Finalize the AMReX runtime and release global AMReX arenas and resources.
 """
 function amrex_finalize end
 
-export amrex_init, ensure_amrex_init, amrex_initialized, amrex_finalize, set_omp_num_threads!
-export is_gpu_build, is_device_accessible, device_array4, sync_amrex_gpu_stream!
+export amrex_init, amrex_init_with_options, ensure_amrex_init, amrex_initialized, amrex_finalize, set_omp_num_threads!
+export is_gpu_build, is_device_accessible, amrex_real_type, amrex_particle_real_type
+export amrex_gpu_device_id, amrex_gpu_aware_mpi, sync_amrex_gpu_stream!, amrex_gpu_stream_ptr
+export set_external_gpu_stream!, reset_external_gpu_stream!, with_external_gpu_stream, arena_free_unused!
+export pinned_multifab, pinned_imultifab, copy_mf_to_host!, copy_mf_to_device!
+export JlDenseBins, DenseBins, build_particle_bins!, num_bins, num_items, bin_offsets_view, bin_perm_view
+export OffsetDeviceArray4, DeviceSoATileViews, FabBatchEntry, BatchedMFDescriptor, batched_mf_descriptor
+export device_array4, device_iarray4, device_soa_views, device_bin_views, sync_julia_stream!, with_julia_stream
 export parallel_myproc, parallel_nprocs, parallel_ioprocessor, parallel_barrier
 export parallel_reduce_sum_real, parallel_reduce_max_real, parallel_reduce_min_real
 export parallel_reduce_sum_long, parallel_reduce_sum_real_vec!
 export PARALLEL_ANY_SOURCE, MPIRequestBuffer, ensure_requests!, parallel_irecv!, parallel_isend!, parallel_waitall!, parallel_allgather!
-export MPIDistVector
+export GenericMPIDistVector, MPIDistVector
 
 export JlBox, JlBoxAllocated, Box, IndexBox, bounds, lo, hi, is_nodal, num_pts, is_empty, contains
 export surrounding_nodes, enclosed_cells, grow, coarsen, refine, shift, intersects, intersect
