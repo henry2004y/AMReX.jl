@@ -67,18 +67,24 @@ echo "  MPI:        $WITH_MPI"
 echo "  Precision:  $PRECISION"
 echo "  Jobs:       $JOBS"
 
-cp -a "$AMREX_SRC/." "$BUILD_TMP/"
+mkdir -p "$BUILD_TMP"
+for item in Src Tools configure GNUmakefile.in LICENSE README.md CHANGES.md; do
+    if [[ -e "$AMREX_SRC/$item" ]]; then
+        cp -a "$AMREX_SRC/$item" "$BUILD_TMP/"
+    fi
+done
 cd "$BUILD_TMP"
 
 EXTRA_ARGS=()
 if [[ -n "$NVCC_CCBIN" ]]; then
-    EXTRA_ARGS+=("NVCC_HOST_COMP=$NVCC_CCBIN")
+    EXTRA_ARGS+=("NVCC_CCBIN=$NVCC_CCBIN")
 fi
 
 ./configure \
     --prefix="$INSTALL_PREFIX" \
     --dim=3 \
     --with-fortran=no \
+    --enable-fortran-api=no \
     --with-cuda=yes \
     --cuda-arch="$CUDA_ARCH" \
     --with-omp=no \

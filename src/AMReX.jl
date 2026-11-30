@@ -103,6 +103,12 @@ const _FN_DENSEBINS_NUM_ITEMS = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_DENSEBINS_OFFSETS_PTR = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_DENSEBINS_PERM_PTR = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_DENSEBINS_IS_DEVICE = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_HOST_ACCESSIBLE = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_HOST_ACCESSIBLE_IMF = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_HOST_ACCESSIBLE_TB = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_HOST_ACCESSIBLE_TB_RAW = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_IS_HOST_ACCESSIBLE_PC = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_DENSEBINS_IS_HOST = Ref{Ptr{Cvoid}}(C_NULL)
 
 const _MPI_REQ_SIZE = Ref{Int}(0)
 
@@ -134,8 +140,13 @@ function _shim_scratch_dir(amrex_prefix::Union{Nothing, String})
         isfile(p) && (h = _fnv1a64_update(h, read(p)))
     end
     if !isempty(amrex_dir)
-        cfg = joinpath(amrex_dir, "include", "AMReX_Config_3D.H")
-        isfile(cfg) && (h = _fnv1a64_update(h, read(cfg)))
+        for cfg_name in ("AMReX_Config_3D.H", "AMReX_Config.H")
+            cfg = joinpath(amrex_dir, "include", cfg_name)
+            if isfile(cfg)
+                h = _fnv1a64_update(h, read(cfg))
+                break
+            end
+        end
     end
     key = "cshim-jl$(VERSION.major).$(VERSION.minor)-$(string(h; base = 16, pad = 16))"
     return @get_scratch!(key)
@@ -256,6 +267,12 @@ function _resolve_c_symbols!(h::Ptr{Cvoid})
     _FN_DENSEBINS_OFFSETS_PTR[] = Libdl.dlsym(h, :amrex_jl_densebins_offsets_ptr)
     _FN_DENSEBINS_PERM_PTR[] = Libdl.dlsym(h, :amrex_jl_densebins_perm_ptr)
     _FN_DENSEBINS_IS_DEVICE[] = Libdl.dlsym(h, :amrex_jl_densebins_is_device)
+    _FN_IS_HOST_ACCESSIBLE[] = Libdl.dlsym(h, :amrex_jl_is_host_accessible)
+    _FN_IS_HOST_ACCESSIBLE_IMF[] = Libdl.dlsym(h, :amrex_jl_is_host_accessible_imf)
+    _FN_IS_HOST_ACCESSIBLE_TB[] = Libdl.dlsym(h, :amrex_jl_is_host_accessible_tb)
+    _FN_IS_HOST_ACCESSIBLE_TB_RAW[] = Libdl.dlsym(h, :amrex_jl_is_host_accessible_tb_raw)
+    _FN_IS_HOST_ACCESSIBLE_PC[] = Libdl.dlsym(h, :amrex_jl_is_host_accessible_pc)
+    _FN_DENSEBINS_IS_HOST[] = Libdl.dlsym(h, :amrex_jl_densebins_is_host)
     _MPI_REQ_SIZE[] = Int(@ccall $(_FN_MPI_REQUEST_SIZEOF[])()::Int32)
     return nothing
 end
@@ -299,10 +316,23 @@ Return `true` if the active `AMReX` C++ shim was compiled against a GPU-enabled 
 """
     is_device_accessible(mf::JlMultiFab) -> Bool
 
-Return `true` when `mf` resides in GPU/device-accessible AMReX memory under an active GPU launch region.
+Return `true` when `mf` resides in GPU/device-accessible AMReX memory (note: under CUDA UVA,
+pinned host staging `MultiFab`s can be both device-accessible and host-accessible; use
+[`is_host_accessible`](@ref) to decide whether CPU loops can dereference pointers directly).
 """
 @inline is_device_accessible(mf::JlMultiFab)::Bool =
     (@ccall $(_FN_IS_DEVICE_ACCESSIBLE[])(mf.cpp_object::Ptr{Cvoid})::UInt8) != 0
+
+"""
+    is_host_accessible(x) -> Bool
+
+Return `true` when `x` resides in host-accessible memory where CPU Julia loops can safely
+dereference `array4` / `iarray4` / SoA pointers directly (always `true` on CPU builds and for
+`pinned_multifab` / `pinned_imultifab` or managed memory on GPU builds; `false` for device-only
+`The_Arena()` allocations).
+"""
+@inline is_host_accessible(mf::JlMultiFab)::Bool =
+    (@ccall $(_FN_IS_HOST_ACCESSIBLE[])(mf.cpp_object::Ptr{Cvoid})::UInt8) != 0
 
 # Extension hooks implemented by AMReXCUDAExt (in ext/) and C-ABI stream sync in gpu.jl
 # (device_array4, device_iarray4, device_soa_views, device_bin_views, sync_julia_stream!, with_julia_stream)
@@ -504,7 +534,7 @@ Finalize the AMReX runtime and release global AMReX arenas and resources.
 function amrex_finalize end
 
 export amrex_init, amrex_init_with_options, ensure_amrex_init, amrex_initialized, amrex_finalize, set_omp_num_threads!
-export is_gpu_build, is_device_accessible, amrex_real_type, amrex_particle_real_type
+export is_gpu_build, is_device_accessible, is_host_accessible, amrex_real_type, amrex_particle_real_type
 export amrex_gpu_device_id, amrex_gpu_aware_mpi, sync_amrex_gpu_stream!, amrex_gpu_stream_ptr
 export set_external_gpu_stream!, reset_external_gpu_stream!, with_external_gpu_stream, arena_free_unused!
 export pinned_multifab, pinned_imultifab, copy_mf_to_host!, copy_mf_to_device!

@@ -7,9 +7,10 @@ function _detect_amrex_config(amrex_inc::String)
             use_cuda = occursin(r"#\s*define\s+AMREX_USE_CUDA\b", txt),
             use_omp = occursin(r"#\s*define\s+AMREX_USE_OMP\b", txt),
             use_mpi = occursin(r"#\s*define\s+AMREX_USE_MPI\b", txt),
+            use_gpu_rdc = occursin(r"#\s*define\s+AMREX_USE_GPU_RDC\b", txt),
         )
     end
-    return (use_cuda = false, use_omp = true, use_mpi = true)
+    return (use_cuda = false, use_omp = true, use_mpi = true, use_gpu_rdc = false)
 end
 
 function _find_amrex_library(amrex_prefix::String)
@@ -204,9 +205,11 @@ function build_cshim(;
 
             nvcc_cmd = String[
                 nvcc, "-x", "cu", "--extended-lambda", "--expt-relaxed-constexpr",
+                "-Xcudafe", "--diag_suppress=esa_on_defaulted_function_ignored",
                 "-std=c++20", "-O3", "-DNDEBUG", "-arch=sm_$arch",
                 "-Xcompiler", "-fPIC",
             ]
+            cfg.use_gpu_rdc && push!(nvcc_cmd, "--relocatable-device-code=true")
             if !isempty(ccbin)
                 push!(nvcc_cmd, "-ccbin", ccbin)
             end
@@ -225,10 +228,14 @@ function build_cshim(;
             try
                 run(Cmd(nvcc_cmd))
                 run(Cmd(cxx_cmd))
-                if amrex_lib_info.is_static && !isempty(amrex_lib_info.file)
+                need_dlink = cfg.use_gpu_rdc || (amrex_lib_info.is_static && !isempty(amrex_lib_info.file))
+                if need_dlink
                     dlink_cmd = String[nvcc, "-arch=sm_$arch", "-dlink", "-Xcompiler", "-fPIC"]
                     !isempty(ccbin) && push!(dlink_cmd, "-ccbin", ccbin)
-                    push!(dlink_cmd, "-o", dlink_obj, core_obj, amrex_lib_info.file)
+                    push!(dlink_cmd, "-o", dlink_obj, core_obj)
+                    if amrex_lib_info.is_static && !isempty(amrex_lib_info.file)
+                        push!(dlink_cmd, amrex_lib_info.file)
+                    end
                     run(Cmd(dlink_cmd))
                     push!(objs, dlink_obj)
                 end
@@ -242,7 +249,8 @@ function build_cshim(;
                     push!(link_cmd, "-L$cuda_lib", "-Wl,-rpath,$cuda_lib")
                 end
                 push!(link_cmd, amrex_lib_info.is_static ? amrex_lib_info.file : "-l" * amrex_lib_info.link_name)
-                push!(link_cmd, "-lcxxwrap_julia", "-ljulia", "-lcudart")
+                push!(link_cmd, "-lcxxwrap_julia", "-ljulia", "-lcudart", "-lcurand")
+                (dlink_obj in objs) && push!(link_cmd, "-lcudadevrt")
                 append!(link_cmd, mpi_flags.link_flags)
                 run(Cmd(link_cmd))
             finally

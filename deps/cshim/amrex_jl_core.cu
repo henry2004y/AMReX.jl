@@ -1,6 +1,9 @@
 #include "amrex_jl_core.hpp"
 
 #include <AMReX.H>
+#if __has_include(<AMReX_Version.H>)
+#include <AMReX_Version.H>
+#endif
 #include <AMReX_AmrCore.H>
 #include <AMReX_AmrParticles.H>
 #include <AMReX_BCRec.H>
@@ -58,7 +61,7 @@
 // Internal AMReX Helpers
 // ============================================================================
 
-namespace {
+namespace amrex_jl_detail {
 
 template <class FAB>
 class PhysBCFunctNoOpFab {
@@ -204,7 +207,6 @@ public:
     void set_dmap_pub(int lev, const amrex::DistributionMapping& dm) { SetDistributionMap(lev, dm); }
     void set_finest_level_pub(int lev) { SetFinestLevel(lev); }
 
-protected:
     void MakeNewLevelFromScratch(int lev, amrex::Real /*time*/,
                                  const amrex::BoxArray& ba,
                                  const amrex::DistributionMapping& dm) override {
@@ -360,7 +362,9 @@ struct NodalScratchCache {
 
 NodalScratchCache g_nodal_scratch;
 
-} // anonymous namespace
+} // namespace amrex_jl_detail
+
+using namespace amrex_jl_detail;
 
 // ============================================================================
 // PIMPL Struct Impl Definitions
@@ -884,8 +888,18 @@ int64_t JlMultiFab::local_size() const { return impl->mf->local_size(); }
 JlBoxArray JlMultiFab::box_array() const { return wrap_ba(impl->mf->boxArray()); }
 JlDistributionMapping JlMultiFab::dmap() const { return wrap_dm(impl->mf->DistributionMap()); }
 
-void JlMultiFab::set_val(double val) { impl->mf->setVal(static_cast<amrex::Real>(val)); }
+void JlMultiFab::set_val(double val) {
+#ifdef AMREX_USE_GPU
+    amrex::Gpu::LaunchSafeGuard lsg(
+        !(impl->mf->arena() && impl->mf->arena()->isPinned()) && amrex::Gpu::inLaunchRegion());
+#endif
+    impl->mf->setVal(static_cast<amrex::Real>(val));
+}
 void JlMultiFab::set_val_comp(double val, int icomp, int ncomp, int nghost) {
+#ifdef AMREX_USE_GPU
+    amrex::Gpu::LaunchSafeGuard lsg(
+        !(impl->mf->arena() && impl->mf->arena()->isPinned()) && amrex::Gpu::inLaunchRegion());
+#endif
     impl->mf->setVal(static_cast<amrex::Real>(val), icomp, ncomp, nghost);
 }
 void JlMultiFab::plus_val(double val, int icomp, int ncomp, int nghost) {
@@ -932,6 +946,10 @@ double JlMultiFab::dot_with(const JlMultiFab& other, int comp1, int comp2,
                                                     comp2, ncomp, nghost, local));
 }
 void JlMultiFab::fill_boundary(const JlGeometry& geom) {
+#ifdef AMREX_USE_GPU
+    amrex::Gpu::LaunchSafeGuard lsg(
+        !(impl->mf->arena() && impl->mf->arena()->isPinned()) && amrex::Gpu::inLaunchRegion());
+#endif
     impl->mf->FillBoundary(geom.impl->geom.periodicity());
 }
 void JlMultiFab::fill_boundary_comp(int icomp, int ncomp, const JlGeometry& geom) {
@@ -1008,7 +1026,13 @@ int64_t JliMultiFab::local_size() const { return impl->imf->local_size(); }
 JlBoxArray JliMultiFab::box_array() const { return wrap_ba(impl->imf->boxArray()); }
 JlDistributionMapping JliMultiFab::dmap() const { return wrap_dm(impl->imf->DistributionMap()); }
 
-void JliMultiFab::set_val(int val) { impl->imf->setVal(val); }
+void JliMultiFab::set_val(int val) {
+#ifdef AMREX_USE_GPU
+    amrex::Gpu::LaunchSafeGuard lsg(
+        !(impl->imf->arena() && impl->imf->arena()->isPinned()) && amrex::Gpu::inLaunchRegion());
+#endif
+    impl->imf->setVal(val);
+}
 void JliMultiFab::copy_from(const JliMultiFab& src, int scomp, int dcomp, int ncomp, int nghost) {
     amrex::iMultiFab::Copy(*impl->imf, *src.impl->imf, scomp, dcomp, ncomp,
                            amrex::IntVect(nghost));
@@ -1028,6 +1052,10 @@ void JliMultiFab::parallel_copy_from_aniso(const JliMultiFab& src, int scomp, in
                             geom.impl->geom.periodicity());
 }
 void JliMultiFab::fill_boundary(const JlGeometry& geom) {
+#ifdef AMREX_USE_GPU
+    amrex::Gpu::LaunchSafeGuard lsg(
+        !(impl->imf->arena() && impl->imf->arena()->isPinned()) && amrex::Gpu::inLaunchRegion());
+#endif
     impl->imf->FillBoundary(geom.impl->geom.periodicity());
 }
 void JliMultiFab::sum_boundary(const JlGeometry& geom) {
@@ -1083,7 +1111,8 @@ void JlBCRec::set_hi(int dir, int bc_val) { impl->bcr.setHi(dir, bc_val); }
 // JlMFIter
 // ============================================================================
 
-static inline bool effective_tiling(const amrex::FabArrayBase& fa, bool requested) {
+template <class FA>
+static inline bool effective_tiling(const FA& fa, bool requested) {
 #ifdef AMREX_USE_GPU
     if (fa.arena() && fa.arena()->isDeviceAccessible()) {
         return false;
@@ -2778,39 +2807,55 @@ static void copy_fabarray_gpu_aware(MF& dst, const MF& src,
                                      static_cast<std::size_t>(ncomp);
             const auto* sptr = sfab.dataPtr(scomp);
             auto* dptr = dfab.dataPtr(dcomp);
-            amrex::Gpu::copyAsync(
-                to_host ? amrex::Gpu::deviceToHost : amrex::Gpu::hostToDevice,
-                sptr, sptr + npts, dptr);
+            if (to_host) {
+                amrex::Gpu::copyAsync(amrex::Gpu::deviceToHost, sptr, sptr + npts, dptr);
+            } else {
+                amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, sptr, sptr + npts, dptr);
+            }
         }
     } else if (to_host) {
-        MF tmp(dst.boxArray(), dst.DistributionMap(), ncomp, dst.nGrowVect(),
-               amrex::MFInfo().SetArena(amrex::The_Device_Arena()));
-        host_copy_fn(tmp, src, scomp, 0, ncomp, ng_iv);
-        for (amrex::MFIter mfi(tmp, false); mfi.isValid(); ++mfi) {
-            const auto& sfab = tmp[mfi];
-            auto& dfab = dst[mfi];
+        MF tmp_dev(dst.boxArray(), dst.DistributionMap(), ncomp, ng_iv,
+                   amrex::MFInfo().SetArena(amrex::The_Device_Arena()));
+        host_copy_fn(tmp_dev, src, scomp, 0, ncomp, ng_iv);
+        MF tmp_host(dst.boxArray(), dst.DistributionMap(), ncomp, ng_iv,
+                    amrex::MFInfo().SetArena(amrex::The_Pinned_Arena()));
+        for (amrex::MFIter mfi(tmp_dev, false); mfi.isValid(); ++mfi) {
+            const auto& sfab = tmp_dev[mfi];
+            auto& dfab = tmp_host[mfi];
             const std::size_t npts = static_cast<std::size_t>(sfab.box().numPts()) *
                                      static_cast<std::size_t>(ncomp);
             const auto* sptr = sfab.dataPtr(0);
-            auto* dptr = dfab.dataPtr(dcomp);
+            auto* dptr = dfab.dataPtr(0);
             amrex::Gpu::copyAsync(amrex::Gpu::deviceToHost, sptr, sptr + npts, dptr);
         }
         amrex::Gpu::streamSynchronize();
+        {
+            amrex::Gpu::LaunchSafeGuard lsg(false);
+            host_copy_fn(dst, tmp_host, 0, dcomp, ncomp, ng_iv);
+        }
         return;
     } else {
-        MF tmp(src.boxArray(), src.DistributionMap(), ncomp, src.nGrowVect(),
-               amrex::MFInfo().SetArena(amrex::The_Device_Arena()));
-        for (amrex::MFIter mfi(src, false); mfi.isValid(); ++mfi) {
-            const auto& sfab = src[mfi];
-            auto& dfab = tmp[mfi];
+        MF tmp_host(dst.boxArray(), dst.DistributionMap(), ncomp, ng_iv,
+                    amrex::MFInfo().SetArena(amrex::The_Pinned_Arena()));
+        {
+            amrex::Gpu::LaunchSafeGuard lsg(false);
+            host_copy_fn(tmp_host, src, scomp, 0, ncomp, ng_iv);
+        }
+        MF tmp_dev(dst.boxArray(), dst.DistributionMap(), ncomp, ng_iv,
+                   amrex::MFInfo().SetArena(amrex::The_Device_Arena()));
+        for (amrex::MFIter mfi(tmp_host, false); mfi.isValid(); ++mfi) {
+            const auto& sfab = tmp_host[mfi];
+            auto& dfab = tmp_dev[mfi];
             const std::size_t npts = static_cast<std::size_t>(sfab.box().numPts()) *
                                      static_cast<std::size_t>(ncomp);
-            const auto* sptr = sfab.dataPtr(scomp);
+            const auto* sptr = sfab.dataPtr(0);
             auto* dptr = dfab.dataPtr(0);
             amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, sptr, sptr + npts, dptr);
         }
         amrex::Gpu::streamSynchronize();
-        host_copy_fn(dst, tmp, 0, dcomp, ncomp, ng_iv);
+        host_copy_fn(dst, tmp_dev, 0, dcomp, ncomp, ng_iv);
+        amrex::Gpu::streamSynchronize();
+        return;
     }
     if (sync) {
         amrex::Gpu::streamSynchronize();
@@ -2866,12 +2911,12 @@ AMREX_JL_EXPORT void* amrex_jl_gpu_stream_ptr() {
 
 AMREX_JL_EXPORT void amrex_jl_set_external_gpu_stream(void* stream_ptr) {
 #ifdef AMREX_USE_GPU
+#if defined(AMREX_RELEASE_NUMBER) && (AMREX_RELEASE_NUMBER >= 260700)
     amrex::gpuStream_t st = reinterpret_cast<amrex::gpuStream_t>(stream_ptr);
-    if constexpr (requires { amrex::Gpu::setExternalGpuStream(st); }) {
-        amrex::Gpu::setExternalGpuStream(st);
-    } else {
-        amrex::Gpu::Device::setStream(st);
-    }
+    amrex::Gpu::setExternalGpuStream(st);
+#else
+    (void)stream_ptr;
+#endif
 #else
     (void)stream_ptr;
 #endif
@@ -2879,15 +2924,14 @@ AMREX_JL_EXPORT void amrex_jl_set_external_gpu_stream(void* stream_ptr) {
 
 AMREX_JL_EXPORT void amrex_jl_reset_external_gpu_stream(uint8_t sync) {
 #ifdef AMREX_USE_GPU
-    if constexpr (requires { amrex::Gpu::resetExternalGpuStream(amrex::Gpu::ExternalStreamSync::Yes); }) {
-        amrex::Gpu::resetExternalGpuStream(
-            sync != 0 ? amrex::Gpu::ExternalStreamSync::Yes : amrex::Gpu::ExternalStreamSync::No);
-    } else {
-        if (sync != 0) {
-            amrex::Gpu::streamSynchronize();
-        }
-        amrex::Gpu::Device::resetStream();
+#if defined(AMREX_RELEASE_NUMBER) && (AMREX_RELEASE_NUMBER >= 260700)
+    amrex::Gpu::resetExternalGpuStream(
+        sync != 0 ? amrex::Gpu::ExternalStreamSync::Yes : amrex::Gpu::ExternalStreamSync::No);
+#else
+    if (sync != 0) {
+        amrex::Gpu::streamSynchronize();
     }
+#endif
 #else
     (void)sync;
 #endif
@@ -2950,11 +2994,68 @@ AMREX_JL_EXPORT uint8_t amrex_jl_is_device_accessible_tb_raw(const void* tb_raw)
 AMREX_JL_EXPORT uint8_t amrex_jl_is_device_accessible_pc(const JlParticleContainer* pc) {
 #ifdef AMREX_USE_GPU
     if (!pc || !pc->impl || !pc->impl->pc) return 0;
-    const amrex::Arena* ar = pc->impl->pc->GetArena();
+    const amrex::Arena* ar = pc->impl->pc->arena();
+    if (!ar) {
+        ar = amrex::The_Arena();
+    }
     return (ar && ar->isDeviceAccessible()) ? 1 : 0;
 #else
     (void)pc;
     return 0;
+#endif
+}
+
+AMREX_JL_EXPORT uint8_t amrex_jl_is_host_accessible(const JlMultiFab* mf) {
+#ifdef AMREX_USE_GPU
+    return (mf && mf->impl && mf->impl->mf &&
+            mf->impl->mf->arena() && mf->impl->mf->arena()->isHostAccessible()) ? 1 : 0;
+#else
+    (void)mf;
+    return 1;
+#endif
+}
+
+AMREX_JL_EXPORT uint8_t amrex_jl_is_host_accessible_imf(const JliMultiFab* imf) {
+#ifdef AMREX_USE_GPU
+    return (imf && imf->impl && imf->impl->imf &&
+            imf->impl->imf->arena() && imf->impl->imf->arena()->isHostAccessible()) ? 1 : 0;
+#else
+    (void)imf;
+    return 1;
+#endif
+}
+
+AMREX_JL_EXPORT uint8_t amrex_jl_is_host_accessible_tb(const JlTagBoxArray* tb) {
+#ifdef AMREX_USE_GPU
+    return (tb && tb->impl && tb->impl->tags &&
+            tb->impl->tags->arena() && tb->impl->tags->arena()->isHostAccessible()) ? 1 : 0;
+#else
+    (void)tb;
+    return 1;
+#endif
+}
+
+AMREX_JL_EXPORT uint8_t amrex_jl_is_host_accessible_tb_raw(const void* tb_raw) {
+#ifdef AMREX_USE_GPU
+    const auto* tb = static_cast<const amrex::TagBoxArray*>(tb_raw);
+    return (tb && tb->arena() && tb->arena()->isHostAccessible()) ? 1 : 0;
+#else
+    (void)tb_raw;
+    return 1;
+#endif
+}
+
+AMREX_JL_EXPORT uint8_t amrex_jl_is_host_accessible_pc(const JlParticleContainer* pc) {
+#ifdef AMREX_USE_GPU
+    if (!pc || !pc->impl || !pc->impl->pc) return 0;
+    const amrex::Arena* ar = pc->impl->pc->arena();
+    if (!ar) {
+        ar = amrex::The_Arena();
+    }
+    return (ar && ar->isHostAccessible()) ? 1 : 0;
+#else
+    (void)pc;
+    return 1;
 #endif
 }
 
@@ -3071,6 +3172,16 @@ AMREX_JL_EXPORT uint8_t amrex_jl_densebins_is_device(const JlDenseBins* db) {
 #else
     (void)db;
     return 0;
+#endif
+}
+
+AMREX_JL_EXPORT uint8_t amrex_jl_densebins_is_host(const JlDenseBins* db) {
+#ifdef AMREX_USE_GPU
+    (void)db;
+    return 0;
+#else
+    (void)db;
+    return 1;
 #endif
 }
 

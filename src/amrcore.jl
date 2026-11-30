@@ -247,7 +247,7 @@ function tag_cells_by_value!(
         amr::JlAmrCore, lev::Integer, mf::JlMultiFab, threshold::Real;
         comp::Integer = 1, abs_val::Bool = false
     )
-    if is_device_accessible(mf)
+    if !is_host_accessible(mf)
         return tag_cells_by_value_cpp!(amr, Int32(lev), mf, Float64(threshold), Int32(comp - 1), abs_val)
     end
     mask = iMultiFab(box_array(mf), dmap(mf), 1, 0)
@@ -279,7 +279,7 @@ function tag_cells_by_grad!(
         amr::JlAmrCore, lev::Integer, mf::JlMultiFab, grad_threshold::Real;
         comp::Integer = 1
     )
-    if is_device_accessible(mf)
+    if !is_host_accessible(mf)
         return tag_cells_by_grad_cpp!(amr, Int32(lev), mf, Float64(grad_threshold), Int32(comp - 1))
     end
     mask = iMultiFab(box_array(mf), dmap(mf), 1, 0)

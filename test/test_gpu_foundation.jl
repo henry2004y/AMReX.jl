@@ -32,6 +32,9 @@ using LinearOperators: LinearOperator
     @test is_device_accessible(mf) == false
     @test is_device_accessible(imf) == false
     @test is_device_accessible(tb) == false
+    @test is_host_accessible(mf) == true
+    @test is_host_accessible(imf) == true
+    @test is_host_accessible(tb) == true
 
     each_fab(mf; tiling = false) do _mfi, _vbx, arr
         frx, fry, frz, _ = axes(arr)
@@ -51,6 +54,8 @@ using LinearOperators: LinearOperator
     pimf = pinned_imultifab(imf)
     @test Tuple(n_grow(pmf, Int32(d)) for d in 0:2) == (1, 1, 0)
     @test Tuple(n_grow(pimf, Int32(d)) for d in 0:2) == (1, 1, 0)
+    @test is_host_accessible(pmf) == true
+    @test is_host_accessible(pimf) == true
 
     # Valid-only copy (nghost = 0) vs full-ghost copy (nghost = -1)
     set_val!(pmf, -999.0)
@@ -109,6 +114,7 @@ using LinearOperators: LinearOperator
     )
     pc = ParticleContainer(amr_p; n_real = 1, n_int = 0)
     @test is_device_accessible(pc) == false
+    @test is_host_accessible(pc) == true
     g_p = geom(amr_p, 0)
     plo_p = prob_lo_tuple(g_p)
     inv_dx_p = inv_cell_sizes(g_p)
@@ -117,6 +123,7 @@ using LinearOperators: LinearOperator
     mf_p = allocate_cell_mf(amr_p, 0, 1, 0)
     bins = DenseBins()
     @test is_device_accessible(bins) == false
+    @test is_host_accessible(bins) == true
     if parallel_ioprocessor() || local_size(mf_p) > 0
         # Target cells (0-based): p1 -> (0, 0, 0), p2 -> (2, 1, 1), p3 -> (0, 0, 0), p4 -> (3, 3, 1)
         pts = (

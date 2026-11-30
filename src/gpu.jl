@@ -111,6 +111,21 @@ end
 @inline is_device_accessible(db::JlDenseBins)::Bool =
     (@ccall $(_FN_DENSEBINS_IS_DEVICE[])(db.cpp_object::Ptr{Cvoid})::UInt8) != 0
 
+@inline is_host_accessible(imf::JliMultiFab)::Bool =
+    (@ccall $(_FN_IS_HOST_ACCESSIBLE_IMF[])(imf.cpp_object::Ptr{Cvoid})::UInt8) != 0
+
+@inline is_host_accessible(tb::JlTagBoxArray)::Bool =
+    (@ccall $(_FN_IS_HOST_ACCESSIBLE_TB[])(tb.cpp_object::Ptr{Cvoid})::UInt8) != 0
+
+@inline is_host_accessible(tb::TagBoxArrayHandle)::Bool =
+    (@ccall $(_FN_IS_HOST_ACCESSIBLE_TB_RAW[])(tb.ptr::Ptr{Cvoid})::UInt8) != 0
+
+@inline is_host_accessible(pc::JlParticleContainer)::Bool =
+    (@ccall $(_FN_IS_HOST_ACCESSIBLE_PC[])(pc.cpp_object::Ptr{Cvoid})::UInt8) != 0
+
+@inline is_host_accessible(db::JlDenseBins)::Bool =
+    (@ccall $(_FN_DENSEBINS_IS_HOST[])(db.cpp_object::Ptr{Cvoid})::UInt8) != 0
+
 # Pinned-host MultiFab / iMultiFab allocation & async D2H/H2D staging
 """
     pinned_multifab(ba::JlBoxArray, dm::JlDistributionMapping, ncomp::Integer, nghost::Union{Integer, NTuple{3, Integer}} = 0) -> JlMultiFabAllocated
