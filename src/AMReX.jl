@@ -78,6 +78,7 @@ const _FN_MPI_IRECV_BYTES = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_MPI_ISEND_BYTES = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_MPI_WAITALL = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_MPI_ALLGATHER_BYTES = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_SET_OMP_NUM_THREADS = Ref{Ptr{Cvoid}}(C_NULL)
 
 const _MPI_REQ_SIZE = Ref{Int}(0)
 
@@ -194,6 +195,7 @@ function _resolve_c_symbols!(h::Ptr{Cvoid})
     _FN_MPI_ISEND_BYTES[] = Libdl.dlsym(h, :amrex_jl_mpi_isend_bytes)
     _FN_MPI_WAITALL[] = Libdl.dlsym(h, :amrex_jl_mpi_waitall)
     _FN_MPI_ALLGATHER_BYTES[] = Libdl.dlsym(h, :amrex_jl_mpi_allgather_bytes)
+    _FN_SET_OMP_NUM_THREADS[] = Libdl.dlsym(h, :amrex_jl_set_omp_num_threads)
     _MPI_REQ_SIZE[] = Int(@ccall $(_FN_MPI_REQUEST_SIZEOF[])()::Int32)
     return nothing
 end
@@ -291,6 +293,7 @@ at 1-based request slot `req_idx`. Pass `PARALLEL_ANY_SOURCE` (`-1`) to accept a
     ) where {T}
     isbitstype(T) || throw(ArgumentError("parallel_irecv! requires an isbits element type, got $T"))
     nbytes = Int64(n) * Int64(sizeof(T))
+    0 <= nbytes <= typemax(Int32) || throw(ArgumentError("parallel_irecv! byte count $nbytes exceeds 32-bit MPI limit"))
     GC.@preserve buf reqs begin
         @ccall $(_FN_MPI_IRECV_BYTES[])(
             pointer(buf)::Ptr{Cvoid}, nbytes::Int64, Int32(src_rank)::Int32, Int32(tag)::Int32,
@@ -314,6 +317,7 @@ at 1-based request slot `req_idx`.
     ) where {T}
     isbitstype(T) || throw(ArgumentError("parallel_isend! requires an isbits element type, got $T"))
     nbytes = Int64(n) * Int64(sizeof(T))
+    0 <= nbytes <= typemax(Int32) || throw(ArgumentError("parallel_isend! byte count $nbytes exceeds 32-bit MPI limit"))
     GC.@preserve buf reqs begin
         @ccall $(_FN_MPI_ISEND_BYTES[])(
             pointer(buf)::Ptr{Cvoid}, nbytes::Int64, Int32(dst_rank)::Int32, Int32(tag)::Int32,
@@ -348,12 +352,24 @@ Gather `n_per_rank` elements of `isbits` type `T` from every rank in `AMReX`'s c
     ) where {T}
     isbitstype(T) || throw(ArgumentError("parallel_allgather! requires an isbits element type, got $T"))
     nbytes = Int64(n_per_rank) * Int64(sizeof(T))
+    0 <= nbytes <= typemax(Int32) || throw(ArgumentError("parallel_allgather! byte count $nbytes exceeds 32-bit MPI limit"))
     GC.@preserve sendbuf recvbuf begin
         @ccall $(_FN_MPI_ALLGATHER_BYTES[])(
             pointer(sendbuf)::Ptr{Cvoid}, pointer(recvbuf)::Ptr{Cvoid}, nbytes::Int64
         )::Cvoid
     end
     return recvbuf
+end
+
+"""
+    set_omp_num_threads!(n::Integer)
+
+Set OpenMP thread count inside AMReX's linked runtime when OpenMP is enabled.
+"""
+function set_omp_num_threads!(n::Integer)
+    n > 0 || throw(ArgumentError("n must be positive, got $n"))
+    @ccall $(_FN_SET_OMP_NUM_THREADS[])(Int32(n)::Int32)::Cvoid
+    return nothing
 end
 
 """
@@ -389,7 +405,7 @@ Finalize the AMReX runtime and release global AMReX arenas and resources.
 """
 function amrex_finalize end
 
-export amrex_init, ensure_amrex_init, amrex_initialized, amrex_finalize
+export amrex_init, ensure_amrex_init, amrex_initialized, amrex_finalize, set_omp_num_threads!
 export is_gpu_build, is_device_accessible, device_array4, sync_amrex_gpu_stream!
 export parallel_myproc, parallel_nprocs, parallel_ioprocessor, parallel_barrier
 export parallel_reduce_sum_real, parallel_reduce_max_real, parallel_reduce_min_real

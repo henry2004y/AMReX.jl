@@ -728,8 +728,8 @@ function build_amrcore(
         ref_ratio = ref_ratio,
         n_error_buf = n_error_buf,
     )
-    for b in refine_boxes
-        add_tag_box!(amr, b[1], b[2], b[3], b[4], b[5], b[6])
+    for lev in 0:(Int(max_level) - 1), b in refine_boxes
+        add_tag_box!(amr, b[1], b[2], b[3], b[4], b[5], b[6]; lev = lev)
     end
     init && init_from_scratch!(amr, 0.0)
     return amr

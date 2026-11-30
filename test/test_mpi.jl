@@ -181,6 +181,16 @@ try
         @test Int(AMReX.size(dm_sfc)) == nboxes0
         @test Set([Int(get_rank(dm_ks, b - 1)) for b in 1:nboxes0]) == Set([0, 1])
 
+        # ScratchMultiFabPool invalidates when DistributionMapping changes
+        pool_mpi = ScratchMultiFabPool()
+        mf_p1 = checkout_scratch_mf!(pool_mpi, amr_ml, 0, 1, 0)
+        release_scratch_mf!(pool_mpi, mf_p1, 0, 1, 0)
+        @test pool_mpi.misses == 1 && pool_mpi.hits == 0
+        set_dmap!(amr_ml, Int32(0), dm_ks)
+        mf_p2 = checkout_scratch_mf!(pool_mpi, amr_ml, 0, 1, 0)
+        @test pool_mpi.misses == 2
+        release_scratch_mf!(pool_mpi, mf_p2, 0, 1, 0)
+
         # Time-interpolated fill_patch_two_levels! across 2 ranks
         cmf_t0 = MultiFab(ba0_ml, dm0_ml, 1, 1); set_val!(cmf_t0, 4.0)
         cmf_t1 = MultiFab(ba0_ml, dm0_ml, 1, 1); set_val!(cmf_t1, 8.0)

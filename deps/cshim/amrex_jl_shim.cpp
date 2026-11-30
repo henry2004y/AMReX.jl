@@ -37,6 +37,7 @@
 #include <AMReX_iMultiFab.H>
 
 #include <algorithm>
+#include <climits>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
@@ -44,6 +45,9 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #ifdef AMREX_USE_MPI
 #include <mpi.h>
 #endif
@@ -2964,6 +2968,9 @@ AMREX_JL_EXPORT void amrex_jl_mpi_irecv_bytes(
     void* buf, int64_t nbytes, int32_t src_rank, int32_t tag,
     void* req_buf, int32_t req_idx_0based) {
 #ifdef AMREX_USE_MPI
+    if (nbytes < 0 || nbytes > static_cast<int64_t>(INT_MAX)) {
+        amrex::Abort("amrex_jl_mpi_irecv_bytes: nbytes out of 32-bit MPI count range");
+    }
     int src = (src_rank < 0) ? MPI_ANY_SOURCE : static_cast<int>(src_rank);
     MPI_Request* reqs = static_cast<MPI_Request*>(req_buf);
     MPI_Irecv(buf, static_cast<int>(nbytes), MPI_BYTE, src, static_cast<int>(tag),
@@ -2977,6 +2984,9 @@ AMREX_JL_EXPORT void amrex_jl_mpi_isend_bytes(
     const void* buf, int64_t nbytes, int32_t dst_rank, int32_t tag,
     void* req_buf, int32_t req_idx_0based) {
 #ifdef AMREX_USE_MPI
+    if (nbytes < 0 || nbytes > static_cast<int64_t>(INT_MAX)) {
+        amrex::Abort("amrex_jl_mpi_isend_bytes: nbytes out of 32-bit MPI count range");
+    }
     MPI_Request* reqs = static_cast<MPI_Request*>(req_buf);
     MPI_Isend(buf, static_cast<int>(nbytes), MPI_BYTE, static_cast<int>(dst_rank),
               static_cast<int>(tag), amrex::ParallelDescriptor::Communicator(),
@@ -2999,6 +3009,9 @@ AMREX_JL_EXPORT void amrex_jl_mpi_waitall(int32_t count, void* req_buf) {
 AMREX_JL_EXPORT void amrex_jl_mpi_allgather_bytes(
     const void* sendbuf, void* recvbuf, int64_t nbytes_per_rank) {
 #ifdef AMREX_USE_MPI
+    if (nbytes_per_rank < 0 || nbytes_per_rank > static_cast<int64_t>(INT_MAX)) {
+        amrex::Abort("amrex_jl_mpi_allgather_bytes: nbytes_per_rank out of 32-bit MPI count range");
+    }
     MPI_Allgather(sendbuf, static_cast<int>(nbytes_per_rank), MPI_BYTE,
                   recvbuf, static_cast<int>(nbytes_per_rank), MPI_BYTE,
                   amrex::ParallelDescriptor::Communicator());
@@ -3006,6 +3019,16 @@ AMREX_JL_EXPORT void amrex_jl_mpi_allgather_bytes(
     if (nbytes_per_rank > 0) {
         std::memcpy(recvbuf, sendbuf, static_cast<std::size_t>(nbytes_per_rank));
     }
+#endif
+}
+
+AMREX_JL_EXPORT void amrex_jl_set_omp_num_threads(int32_t n) {
+#ifdef _OPENMP
+    if (n > 0) {
+        omp_set_num_threads(static_cast<int>(n));
+    }
+#else
+    (void)n;
 #endif
 }
 

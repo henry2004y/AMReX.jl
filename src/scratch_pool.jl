@@ -22,11 +22,13 @@ function _grid_signature(amr::JlAmrCore)::Vector{UInt64}
     sig[1] = UInt64(nlev)
     @inbounds for lev in 0:(nlev - 1)
         ba = box_array(amr, Int32(lev))
+        dm = dmap(amr, Int32(lev))
         nb = Int(size(ba))
         h = hash(nb)
         for b in 0:(nb - 1)
             bx = get_box(ba, Int32(b))
             h = hash(bounds(bx), h)
+            h = hash(Int(get_rank(dm, Int64(b))), h)
         end
         sig[lev + 2] = h
     end

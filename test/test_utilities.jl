@@ -79,6 +79,17 @@ using LinearOperators: LinearOperator
     Krylov.bicgstab!(ws_b, A_op, b; rtol = 1.0e-12, atol = 1.0e-12)
     @test norm(ws_b.x.data - x_exact) < 1.0e-11
 
+    amr3 = build_amrcore(
+        (16, 16, 1), (-4.0, -4.0, 0.0), (4.0, 4.0, 1.0);
+        is_periodic = (true, false, true),
+        max_level = 2,
+        refine_boxes = [(-1.0, -1.0, 0.0, 1.0, 1.0, 1.0)],
+    )
+    @test n_levels(amr3) == 3
+
+    set_omp_num_threads!(1)
+    @test_throws ArgumentError set_omp_num_threads!(0)
+
     # 4. write_plotfile(dir, mfs, amr) + auto-mkpath parent dir
     mktempdir() do tmp
         plt1 = joinpath(tmp, "nested", "plt_single")
