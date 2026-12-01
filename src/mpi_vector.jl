@@ -44,6 +44,13 @@ Base.Broadcast.BroadcastStyle(
     s::MPIDistBroadcastStyle{S}, ::Base.Broadcast.DefaultArrayStyle{0},
 ) where {S} = s
 
+function Base.Broadcast.BroadcastStyle(
+        ::MPIDistBroadcastStyle{S}, other::Base.Broadcast.DefaultArrayStyle{1},
+    ) where {S}
+    combined = Base.Broadcast.BroadcastStyle(S(), other)
+    return MPIDistBroadcastStyle{typeof(combined)}()
+end
+
 Base.Broadcast.BroadcastStyle(
     ::MPIDistBroadcastStyle{S1}, ::MPIDistBroadcastStyle{S2},
 ) where {S1, S2} = MPIDistBroadcastStyle{typeof(Base.Broadcast.BroadcastStyle(S1(), S2()))}()
