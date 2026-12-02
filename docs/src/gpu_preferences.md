@@ -1,24 +1,55 @@
 # GPU & Custom AMReX Builds
 
-By default, `AMReX.jl` links against `AMReX_jll`, which provides a prebuilt CPU + MPI `libamrex_3d`.
+By default, `AMReX.jl` loads prebuilt binaries from [`jlamrex_jll`](https://github.com/henry2004y/jlamrex) and [`AMReX_jll`](https://github.com/JuliaBinaryWrappers/AMReX_jll.jl), which provide CPU + MPI artifacts across Linux and macOS as well as CUDA 13.2 artifacts on `x86_64-linux-gnu` (`sm_80`/`90`/`100` + `sm_80` PTX).
 
-## Switching to a Custom or GPU-Enabled AMReX Build
+## Using a Custom or Cluster-Built AMReX
 
-Using `Preferences.jl` and `Scratch.jl`, you can point `AMReX.jl` to any local installation of AMReX (for example, an AMReX library compiled with `-DAMReX_GPU_BACKEND=CUDA` or `-DAMReX_OMP=ON`, or against a system OpenMPI installation):
+On HPC clusters or systems that need a specific GPU architecture, HIP/SYCL backend, or GPU-aware system MPI, build AMReX and the standalone [`jlamrex`](https://github.com/henry2004y/jlamrex) wrapper with CMake and point `AMReX.jl` at the resulting shared library via `Preferences.jl` (`AMReX.jl` itself never invokes a compiler).
+
+### 1. Build AMReX (example: CUDA)
+
+You can configure and install AMReX with CMake (or use the helper script `deps/build_local_amrex_gpu.sh`):
+
+```bash
+cmake -S /path/to/amrex -B /tmp/amrex-build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/opt/amrex-cuda \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DAMReX_SPACEDIM=3 \
+  -DAMReX_GPU_BACKEND=CUDA \
+  -DAMReX_CUDA_ARCH=8.0 \
+  -DAMReX_PARTICLES=ON \
+  -DAMReX_LINEAR_SOLVERS=ON
+cmake --build /tmp/amrex-build --parallel
+cmake --install /tmp/amrex-build
+```
+
+### 2. Build `jlamrex` against your AMReX installation
+
+```bash
+git clone https://github.com/henry2004y/jlamrex.git
+JLCXX_PREFIX=$(julia -e 'using CxxWrap; print(CxxWrap.prefix_path())')
+
+cmake -S jlamrex -B jlamrex/build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/opt/jlamrex-cuda \
+  -DCMAKE_PREFIX_PATH="/opt/amrex-cuda;${JLCXX_PREFIX}"
+cmake --build jlamrex/build --parallel
+cmake --install jlamrex/build
+```
+
+### 3. Point `AMReX.jl` at the prebuilt shared library
 
 ```julia
 using AMReX
 
-# Point to a custom AMReX install prefix and compile the shim into Scratch.jl storage:
-AMReX.set_amrex_prefix!("/opt/amrex-cuda")
+AMReX.set_shim_library!("/opt/jlamrex-cuda/lib/libjlamrex.so")
 ```
 
-This writes a `LocalPreferences.toml` entry (`amrex_prefix`) in your active environment and invokes the configured C++ compiler (`ENV["CXX"]`, defaulting to `g++`) to compile `libamrex_jl_shim` into a `Scratch.jl` directory keyed by Julia version, AMReX prefix/artifact, `CxxWrap` prefix, compiler, and architecture, without writing into the package source tree or leaking `AMReX_jll` (`MPICH_jll`) RPATHs.
+This writes `custom_shim_lib` into `LocalPreferences.toml` in your active Julia environment. Restart Julia for the change to take effect. (During local C++ development, you can also override `jlamrex_jll` directly via `libjlamrex_path` in `LocalPreferences.toml`.)
 
-You may also point directly to a prebuilt shim shared library via `Preferences.set_preferences!(AMReX, "custom_shim_lib" => "/path/to/libamrex_jl_shim.so")`.
-
-To revert to the default `AMReX_jll` artifact at any time:
+To revert to the default `jlamrex_jll` artifact at any time:
 
 ```julia
-AMReX.set_amrex_prefix!(nothing)
+AMReX.set_shim_library!(nothing)
 ```

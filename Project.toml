@@ -10,7 +10,6 @@ Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Preferences = "21216c6a-2e73-6563-6e65-726566657250"
-Scratch = "6c6a2e73-6563-6170-7368-637461726353"
 
 [weakdeps]
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
@@ -21,7 +20,7 @@ AMReXCUDAExt = "CUDA"
 AMReXKrylovExt = "Krylov"
 
 [compat]
-AMReX_jll = "26.7"
+AMReX_jll = "26.12"
 Aqua = "0.8"
 CUDA = "5, 6"
 CxxWrap = "0.17"
@@ -30,7 +29,6 @@ Libdl = "1.11"
 LinearAlgebra = "1"
 PrecompileTools = "1.2"
 Preferences = "1.4"
-Scratch = "1"
 julia = "1.11"
 
 [extras]

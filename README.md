@@ -25,13 +25,13 @@ using Pkg
 Pkg.add("AMReX")
 ```
 
-On first load, `AMReX.jl` compiles its lightweight C++20 shim library into `Scratch.jl` storage against `AMReX_jll` and `libcxxwrap_julia_jll`. This requires a C++20 compiler with OpenMP support (defaulting to `g++`, configurable via `ENV["CXX"]`), and is currently supported on Linux out of the box (for custom or GPU-enabled builds, see `set_amrex_prefix!`).
+Prebuilt CPU + MPI (and optional `x86_64-linux-gnu` CUDA) binaries are installed automatically via [`jlamrex_jll`](https://github.com/henry2004y/jlamrex) and [`AMReX_jll`](https://github.com/JuliaBinaryWrappers/AMReX_jll.jl)—no local C++ compiler is required.
 
-To switch between the default `AMReX_jll` binary and a custom local AMReX installation via `Preferences.jl`:
+To switch between the default prebuilt `jlamrex_jll` binary and a custom locally compiled `libjlamrex` shared library (e.g., against a custom GPU or system-MPI AMReX installation) via `Preferences.jl`:
 
 ```julia
 using AMReX
-set_amrex_prefix!("/path/to/custom/amrex/install") # or `nothing` to restore AMReX_jll default
+set_shim_library!("/path/to/libjlamrex.so") # or `nothing` to restore jlamrex_jll default
 ```
 
 ## Quick Start
