@@ -2,7 +2,7 @@
 
 ## Installation
 
-`AMReX.jl` uses `AMReX_jll` and `CxxWrap.jl` to compile a lightweight C++20 shim (`libamrex_jl_shim.so`) into `Scratch.jl` storage automatically upon first load (requiring a C++20 compiler with OpenMP support, defaulting to `g++` via `ENV["CXX"]`).
+`AMReX.jl` ships prebuilt C++ wrapper binaries through `jlamrex_jll`, `AMReX_jll`, and `CxxWrap.jl`—no local C++ compiler is required for standard installation.
 
 ```julia
 using Pkg

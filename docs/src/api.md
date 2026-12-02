@@ -8,7 +8,7 @@ amrex_init
 ensure_amrex_init
 amrex_initialized
 amrex_finalize
-set_amrex_prefix!
+set_shim_library!
 mpi_rank
 parallel_reduce_sum
 MPIDistVector

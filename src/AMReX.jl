@@ -3,22 +3,22 @@
 
 High-performance Julia bindings for the [AMReX](https://amrex-codes.github.io/amrex/)
 block-structured Adaptive Mesh Refinement (AMR) framework, powered by `CxxWrap.jl`,
-`AMReX_jll`, and zero-allocation C-ABI views.
+`AMReX_jll`, `jlamrex_jll`, and zero-allocation C-ABI views.
 
 Provides zero-allocation 4D `Array4View`s over `MultiFab`/`iMultiFab` `FArrayBox`es,
 zero-allocation `PtrVector` views over pure Structure-of-Arrays (SoA) `ParticleContainer`
 tiles, multi-threaded tile iterators, multi-level `AmrCore` mesh hierarchies, ABI-portable
-MPI primitives, and `Preferences.jl`/`Scratch.jl`-configurable CPU/GPU backends.
+MPI primitives, and `Preferences.jl`-configurable CPU/GPU backends.
 """
 module AMReX
 
-using AMReX_jll
+using AMReX_jll: AMReX_jll
 using CxxWrap
-using Libdl
+using jlamrex_jll: jlamrex_jll
+using Libdl: Libdl
 using LinearAlgebra: LinearAlgebra, dot
 using PrecompileTools: @setup_workload, @compile_workload
-using Preferences
-using Scratch
+using Preferences: @delete_preferences!, @load_preference, @set_preferences!
 
 const _SHIM_HANDLE = Ref{Ptr{Cvoid}}(C_NULL)
 
@@ -112,74 +112,47 @@ const _FN_DENSEBINS_IS_HOST = Ref{Ptr{Cvoid}}(C_NULL)
 
 const _MPI_REQ_SIZE = Ref{Int}(0)
 
-function _fnv1a64_update(h::UInt64, bytes::AbstractVector{UInt8})
-    for b in bytes
-        h = xor(h, UInt64(b))
-        h *= 0x00000100000001b3
-    end
-    return h
-end
-
-function _shim_scratch_dir(amrex_prefix::Union{Nothing, String})
-    h = 0xcbf29ce484222325
-    amrex_dir = amrex_prefix !== nothing ? amrex_prefix : (AMReX_jll.is_available() ? AMReX_jll.artifact_dir : "")
-    cxx = get(ENV, "CXX", "g++")
-    nvcc = get(ENV, "NVCC", "nvcc")
-    nvcc_ccbin = get(ENV, "NVCC_CCBIN", "")
-    cuda_arch = get(ENV, "AMREX_CUDA_ARCH", "")
-    cxxwrap_dir = CxxWrap.prefix_path()
-    meta = "$(VERSION.major).$(VERSION.minor)|$(amrex_dir)|$(cxxwrap_dir)|$(cxx)|$(nvcc)|$(nvcc_ccbin)|$(cuda_arch)|$(Sys.ARCH)|$(Sys.KERNEL)|"
-    h = _fnv1a64_update(h, codeunits(meta))
-    for relpath in (
-            "deps/cshim/amrex_jl_core.hpp",
-            "deps/cshim/amrex_jl_core.cu",
-            "deps/cshim/amrex_jl_cxxwrap.cpp",
-            "src/build_cshim.jl",
-        )
-        p = joinpath(@__DIR__, "..", relpath)
-        isfile(p) && (h = _fnv1a64_update(h, read(p)))
-    end
-    if !isempty(amrex_dir)
-        for cfg_name in ("AMReX_Config_3D.H", "AMReX_Config.H")
-            cfg = joinpath(amrex_dir, "include", cfg_name)
-            if isfile(cfg)
-                h = _fnv1a64_update(h, read(cfg))
-                break
-            end
-        end
-    end
-    key = "cshim-jl$(VERSION.major).$(VERSION.minor)-$(string(h; base = 16, pad = 16))"
-    return @get_scratch!(key)
-end
-
-include("build_cshim.jl")
-
 function get_shim_library_path()
     custom_lib = @load_preference("custom_shim_lib", nothing)
-    if custom_lib !== nothing && isfile(custom_lib)
+    if custom_lib !== nothing
+        isfile(custom_lib) || throw(
+            ErrorException(
+                "Configured AMReX custom_shim_lib does not exist: $custom_lib. " *
+                    "Update it with AMReX.set_shim_library!(path) or clear it with " *
+                    "AMReX.set_shim_library!(nothing).",
+            ),
+        )
         return custom_lib
     end
-    amrex_prefix = @load_preference("amrex_prefix", nothing)
-    scratch_dir = _shim_scratch_dir(amrex_prefix)
-    lib_path = joinpath(scratch_dir, "libamrex_jl_shim." * Libdl.dlext)
-    if !isfile(lib_path)
-        build_cshim(; custom_amrex_prefix = amrex_prefix, out_dir = scratch_dir)
-    end
-    return lib_path
+    jlamrex_jll.is_available() || throw(
+        ErrorException(
+            "jlamrex_jll is not available on this platform. Build jlamrex manually " *
+                "(https://github.com/henry2004y/jlamrex) and configure it via " *
+                "AMReX.set_shim_library!(\"/path/to/libjlamrex.$(Libdl.dlext)\").",
+        ),
+    )
+    return jlamrex_jll.get_libjlamrex_path()
 end
 
 """
-    set_amrex_prefix!(amrex_prefix::Union{Nothing, String})
+    set_shim_library!(lib_path::Union{Nothing, String})
 
-Configure `AMReX.jl` via `Preferences.jl` to use either the default `AMReX_jll` CPU
-binary (`nothing`) or a custom local AMReX installation (e.g., a CUDA-enabled `libamrex`
-build), and recompile the C++ shim library into `Scratch.jl` storage.
+Configure `AMReX.jl` via `Preferences.jl` to load either the default prebuilt
+`jlamrex_jll` binary (`nothing`) or a user-built `libjlamrex` shared library
+(e.g., compiled with CMake against a custom CUDA/HIP/OpenMP or system-MPI AMReX
+installation). Restart Julia for changes to take effect.
 """
-function set_amrex_prefix!(amrex_prefix::Union{Nothing, String})
-    @set_preferences!("amrex_prefix" => amrex_prefix)
-    scratch_dir = _shim_scratch_dir(amrex_prefix)
-    build_cshim(; custom_amrex_prefix = amrex_prefix, out_dir = scratch_dir)
-    return @info "Updated AMReX prefix preference to $(something(amrex_prefix, "AMReX_jll default")). Restart Julia for changes to take effect."
+function set_shim_library!(lib_path::Union{Nothing, String})
+    if lib_path === nothing
+        @delete_preferences!("custom_shim_lib")
+        @info "Cleared custom_shim_lib preference; AMReX.jl will use jlamrex_jll on next restart."
+    else
+        abs_path = abspath(lib_path)
+        isfile(abs_path) || throw(ArgumentError("Shim library file does not exist: $abs_path"))
+        @set_preferences!("custom_shim_lib" => abs_path)
+        @info "Updated AMReX custom_shim_lib preference to $abs_path. Restart Julia for changes to take effect."
+    end
+    return nothing
 end
 
 import Base: length, size, contains
@@ -289,14 +262,6 @@ include("mpi_vector.jl")
 include("gpu.jl")
 
 function __init__()
-    # Only load AMReX_jll library directories when using the default JLL build
-    if @load_preference("amrex_prefix", nothing) === nothing
-        for libdir in AMReX_jll.LIBPATH_list
-            if isdir(libdir)
-                push!(Libdl.DL_LOAD_PATH, libdir)
-            end
-        end
-    end
     @initcxx
     shim_path = get_shim_library_path()
     h = Libdl.dlopen(shim_path, Libdl.RTLD_LOCAL | Libdl.RTLD_LAZY)
@@ -611,7 +576,7 @@ export idcpu_vec, pos_vecs, real_vec, int_vec, soa_views
 export tile_idcpu_vec, tile_pos_vecs, tile_real_vec, tile_int_vec, tile_soa_views
 export each_particle_tile, each_particle_tile_threaded, redistribute!, total_number_of_particles, number_of_particles_at_level, clear_particles!
 export write_plotfile, write_plotfile_hdf5, checkpoint, checkpoint_hdf5, restart!, restart_hdf5!
-export vismf_write, vismf_read!, vismf_exist, set_amrex_prefix!
+export vismf_write, vismf_read!, vismf_exist, set_shim_library!
 
 @setup_workload begin
     @compile_workload begin

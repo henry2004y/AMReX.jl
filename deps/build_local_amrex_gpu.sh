@@ -99,5 +99,6 @@ make install
 
 echo ""
 echo "AMReX CUDA prefix installed to: $INSTALL_PREFIX"
-echo "Configure AMReX.jl in Julia with:"
-echo "  julia --project -e 'using AMReX; AMReX.set_amrex_prefix!(\"$INSTALL_PREFIX\")'"
+echo "Next, build jlamrex (https://github.com/henry2004y/jlamrex) against $INSTALL_PREFIX with CMake,"
+echo "then point AMReX.jl at the installed libjlamrex shared library:"
+echo "  julia --project -e 'using AMReX; AMReX.set_shim_library!(\"/path/to/libjlamrex.so\")'"

@@ -12,5 +12,5 @@ using Aqua
         !occursin("CxxWrap", string(m.sig))
     end
     @test isempty(own_piracies)
-    @test isdefined(AMReX, :set_amrex_prefix!)
+    @test isdefined(AMReX, :set_shim_library!)
 end
