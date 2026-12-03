@@ -22,3 +22,28 @@ To revert to the default `AMReX_jll` artifact at any time:
 ```julia
 AMReX.set_amrex_prefix!(nothing)
 ```
+
+## Single / Double Precision (`AMREX_REAL_TYPE` & `AMREX_PARTICLE_REAL_TYPE`)
+
+`AMReX.jl` compiles floating-point ABI bindings against compile-time `Float64` (`double`) or `Float32` (`float`) preferences matching the linked `libamrex_3d`:
+
+```julia
+AMReX.set_amrex_precision!(Float32)          # sets AMREX_REAL_TYPE (Float64 default)
+AMReX.set_amrex_particle_precision!(Float32) # sets AMREX_PARTICLE_REAL_TYPE (Float64 default)
+```
+
+Both helpers accept `Float32`, `Float64`, or `nothing` to revert to the default (`Float64`). Changing either preference invalidates and recompiles `AMReX.jl` automatically.
+
+## GPU Runtime Options & Device Binding
+
+When initializing AMReX on a GPU build:
+
+```julia
+AMReX.amrex_init(;
+    use_parmparse = false,
+    arena_init_size = 2 * 1024^3, # reserve 20%–30% VRAM when sharing with CuArray VDFs
+    use_gpu_aware_mpi = false,    # set true only on CUDA-aware MPI builds
+)
+```
+
+`amrex_init` calls `AMReX.bind_cuda_device!()` automatically so `CUDA.jl`'s active device stays synchronized with `AMReX.amrex_gpu_device_id()` across multi-GPU MPI ranks. `AMReXCUDAExt` also guards `batched_mf_descriptor` and `with_julia_stream` against device drift.
