@@ -32,6 +32,20 @@ Return `true` when AMReX was initialized with GPU-aware MPI enabled on a GPU bui
 """
 @inline amrex_gpu_aware_mpi()::Bool = (@ccall $(_FN_GPU_AWARE_MPI[])()::UInt8) != 0
 
+const _SYNC_CUDA_DEVICE_FN = Ref{Any}(nothing)
+
+"""
+    bind_cuda_device!() -> Int
+
+Ensure `CUDA.jl`'s active device matches AMReX's selected GPU device (`amrex_gpu_device_id()`).
+Returns the zero-based device ordinal, or `-1` on CPU builds or before `amrex_init()`.
+"""
+function bind_cuda_device!()::Int
+    (is_gpu_build() && amrex_initialized()) || return -1
+    fn = _SYNC_CUDA_DEVICE_FN[]
+    return fn === nothing ? Int(amrex_gpu_device_id()) : Int(fn())
+end
+
 """
     sync_amrex_gpu_stream!()
 

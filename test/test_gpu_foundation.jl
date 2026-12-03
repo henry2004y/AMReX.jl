@@ -13,6 +13,7 @@ using LinearOperators: LinearOperator
     @test amrex_particle_real_type() === Float64
     @test is_gpu_build() == false
     @test amrex_gpu_device_id() == Int32(-1)
+    @test bind_cuda_device!() == -1
     @test amrex_gpu_aware_mpi() == false
     @test amrex_gpu_stream_ptr() == C_NULL
     @test sync_amrex_gpu_stream!() === nothing

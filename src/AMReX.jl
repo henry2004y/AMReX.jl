@@ -532,13 +532,15 @@ function amrex_init(;
         use_gpu_aware_mpi::Union{Nothing, Bool} = nothing,
         managed_arena::Bool = false,
     )
-    return amrex_init_with_options(
+    amrex_init_with_options(
         use_parmparse,
         arena_init_size === nothing ? Int64(-1) : Int64(arena_init_size),
         arena_release_threshold === nothing ? Int64(-1) : Int64(arena_release_threshold),
         use_gpu_aware_mpi === nothing ? Int32(-1) : Int32(use_gpu_aware_mpi ? 1 : 0),
         managed_arena,
     )
+    bind_cuda_device!()
+    return nothing
 end
 
 """
@@ -548,7 +550,7 @@ Initialize the AMReX runtime and MPI communicator if not already initialized.
 """
 function ensure_amrex_init()
     if !amrex_initialized()
-        amrex_init(false)
+        amrex_init(; use_parmparse = false)
     end
     return nothing
 end
@@ -569,7 +571,7 @@ function amrex_finalize end
 
 export amrex_init, amrex_init_with_options, ensure_amrex_init, amrex_initialized, amrex_finalize, set_omp_num_threads!
 export is_gpu_build, is_device_accessible, is_host_accessible, AMREX_REAL_TYPE, AMREX_PARTICLE_REAL_TYPE, amrex_real_type, amrex_particle_real_type
-export amrex_gpu_device_id, amrex_gpu_aware_mpi, sync_amrex_gpu_stream!, amrex_gpu_stream_ptr
+export amrex_gpu_device_id, amrex_gpu_aware_mpi, bind_cuda_device!, sync_amrex_gpu_stream!, amrex_gpu_stream_ptr
 export set_external_gpu_stream!, reset_external_gpu_stream!, with_external_gpu_stream, arena_free_unused!
 export pinned_multifab, pinned_imultifab, copy_mf_to_host!, copy_mf_to_device!
 export JlDenseBins, DenseBins, build_particle_bins!, num_bins, num_items, bin_offsets_view, bin_perm_view

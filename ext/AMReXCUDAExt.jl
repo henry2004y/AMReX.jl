@@ -139,13 +139,25 @@ function _build_gpu_batched_descriptor(::Type{T}, raw::Vector{AMReX._CFabBatchEn
     )
 end
 
+function _sync_cuda_device_to_amrex!()::Int
+    (AMReX.amrex_initialized() && AMReX.is_gpu_build() && CUDA.functional()) || return -1
+    dev = Int(AMReX.amrex_gpu_device_id())
+    dev < 0 && return -1
+    if CUDA.deviceid(CUDA.device()) != dev
+        CUDA.device!(dev)
+    end
+    return dev
+end
+
 function AMReX._gpu_batched_mf_descriptor(mf::AMReX.JlMultiFab)
+    _sync_cuda_device_to_amrex!()
     T = AMReX.amrex_real_type()
     raw = AMReX._collect_raw_fab_batch(mf)
     return _build_gpu_batched_descriptor(T, raw)
 end
 
 function AMReX._gpu_batched_mf_descriptor(imf::AMReX.JliMultiFab)
+    _sync_cuda_device_to_amrex!()
     raw = AMReX._collect_raw_fab_batch(imf)
     return _build_gpu_batched_descriptor(Int32, raw)
 end
@@ -168,8 +180,15 @@ a GPU-enabled AMReX build; on CPU builds simply runs `f()`.
 """
 function AMReX.with_julia_stream(f; sync_on_exit::Bool = true)
     AMReX.is_gpu_build() || return f()
+    _sync_cuda_device_to_amrex!()
     sptr = Ptr{Cvoid}(CUDA.stream().handle)
     return AMReX.with_external_gpu_stream(f, sptr; sync_on_exit = sync_on_exit)
+end
+
+function __init__()
+    AMReX._SYNC_CUDA_DEVICE_FN[] = _sync_cuda_device_to_amrex!
+    _sync_cuda_device_to_amrex!()
+    return nothing
 end
 
 end # module AMReXCUDAExt
