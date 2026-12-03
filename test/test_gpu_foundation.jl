@@ -7,6 +7,8 @@ using LinearOperators: LinearOperator
     @test amrex_initialized()
 
     # 1. Runtime & type introspection (CPU AMReX_jll defaults)
+    @test AMREX_REAL_TYPE === amrex_real_type()
+    @test AMREX_PARTICLE_REAL_TYPE === amrex_particle_real_type()
     @test amrex_real_type() === Float64
     @test amrex_particle_real_type() === Float64
     @test is_gpu_build() == false
@@ -36,7 +38,10 @@ using LinearOperators: LinearOperator
     @test is_host_accessible(imf) == true
     @test is_host_accessible(tb) == true
 
-    each_fab(mf; tiling = false) do _mfi, _vbx, arr
+    each_fab(mf; tiling = false) do mfi, _vbx, arr
+        arr_inf = @inferred array4(mf, mfi)
+        @test arr_inf isa Array4View{AMREX_REAL_TYPE}
+        @test arr === arr_inf
         frx, fry, frz, _ = axes(arr)
         @inbounds for k in frz, j in fry, i in frx
             arr[i, j, k, 1] = 10.0 * i + j + 0.25
@@ -162,6 +167,10 @@ using LinearOperators: LinearOperator
                 slice = sort(Int[perm[k + 1] for k in offs[b]:(offs[b + 1] - 1)])
                 @test slice == get(expected_bins, b, Int[])
             end
+        end
+        each_particle_tile(pc, 0) do pti
+            sv_inf = @inferred soa_views(pti, Val(1), Val(0))
+            @test sv_inf isa SoATileViews{AMREX_PARTICLE_REAL_TYPE, 1, 0}
         end
     end
 

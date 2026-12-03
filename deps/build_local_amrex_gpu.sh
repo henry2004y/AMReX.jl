@@ -11,6 +11,7 @@ CUDA_ARCH=""
 JOBS=4
 WITH_MPI="yes"
 PRECISION="double"
+PARTICLE_PRECISION=""
 NVCC_CCBIN="${NVCC_CCBIN:-}"
 
 while [[ $# -gt 0 ]]; do
@@ -21,9 +22,10 @@ while [[ $# -gt 0 ]]; do
         --jobs) JOBS="$2"; shift 2 ;;
         --mpi) WITH_MPI="$2"; shift 2 ;;
         --precision) PRECISION="$2"; shift 2 ;;
+        --particle-precision) PARTICLE_PRECISION="$2"; shift 2 ;;
         --ccbin) NVCC_CCBIN="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: $0 --src <amrex_src> --prefix <install_prefix> [--cuda-arch <NN>] [--jobs 4] [--mpi yes|no] [--precision double|single] [--ccbin <host_cxx>]"
+            echo "Usage: $0 --src <amrex_src> --prefix <install_prefix> [--cuda-arch <NN>] [--jobs 4] [--mpi yes|no] [--precision double|single] [--particle-precision double|single] [--ccbin <host_cxx>]"
             exit 0
             ;;
         *)
@@ -43,6 +45,10 @@ if [[ ! -d "$AMREX_SRC" ]]; then
     exit 1
 fi
 
+if [[ -z "$PARTICLE_PRECISION" ]]; then
+    PARTICLE_PRECISION="$PRECISION"
+fi
+
 if [[ -z "$CUDA_ARCH" ]]; then
     if command -v nvidia-smi >/dev/null 2>&1; then
         CUDA_ARCH=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -n 1 | tr -d '.[:space:]')
@@ -53,19 +59,27 @@ fi
 
 SINGLE_PREC_FLAG=""
 if [[ "$PRECISION" == "single" ]]; then
-    SINGLE_PREC_FLAG="--single-precision=yes --single-precision-particles=yes"
+    SINGLE_PREC_FLAG="--single-precision=yes"
+else
+    SINGLE_PREC_FLAG="--single-precision=no"
+fi
+if [[ "$PARTICLE_PRECISION" == "single" ]]; then
+    SINGLE_PREC_FLAG="$SINGLE_PREC_FLAG --single-precision-particles=yes"
+else
+    SINGLE_PREC_FLAG="$SINGLE_PREC_FLAG --single-precision-particles=no"
 fi
 
 BUILD_TMP=$(mktemp -d)
 trap 'rm -rf "$BUILD_TMP"' EXIT
 
 echo "Building CUDA-enabled AMReX in $BUILD_TMP"
-echo "  Source:     $AMREX_SRC"
-echo "  Prefix:     $INSTALL_PREFIX"
-echo "  CUDA arch:  sm_${CUDA_ARCH}"
-echo "  MPI:        $WITH_MPI"
-echo "  Precision:  $PRECISION"
-echo "  Jobs:       $JOBS"
+echo "  Source:             $AMREX_SRC"
+echo "  Prefix:             $INSTALL_PREFIX"
+echo "  CUDA arch:          sm_${CUDA_ARCH}"
+echo "  MPI:                $WITH_MPI"
+echo "  Precision:          $PRECISION"
+echo "  Particle precision: $PARTICLE_PRECISION"
+echo "  Jobs:               $JOBS"
 
 mkdir -p "$BUILD_TMP"
 for item in Src Tools configure GNUmakefile.in LICENSE README.md CHANGES.md; do

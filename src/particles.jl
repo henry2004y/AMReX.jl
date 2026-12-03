@@ -37,9 +37,9 @@ end
 struct _CSoATileInfo
     np::Int64
     idcpu::Ptr{UInt64}
-    px::Ptr{Float64}
-    py::Ptr{Float64}
-    pz::Ptr{Float64}
+    px::Ptr{Cvoid}
+    py::Ptr{Cvoid}
+    pz::Ptr{Cvoid}
     n_real::Int32
     n_int::Int32
 end
@@ -55,18 +55,18 @@ struct ParIterHandle
 end
 
 """
-    SoATileViews{NR, NI}
+    SoATileViews{T, NR, NI}
 
 Immutable `isbits` bundle of all SoA particle tile pointers `(np, idcpu, px, py, pz, real, int)`
 fetched in a single C++ tile lookup with zero heap allocations.
 """
-struct SoATileViews{NR, NI}
+struct SoATileViews{T <: AbstractFloat, NR, NI}
     np::Int
     idcpu::PtrVector{UInt64}
-    px::PtrVector{Float64}
-    py::PtrVector{Float64}
-    pz::PtrVector{Float64}
-    real::NTuple{NR, PtrVector{Float64}}
+    px::PtrVector{T}
+    py::PtrVector{T}
+    pz::PtrVector{T}
+    real::NTuple{NR, PtrVector{T}}
     int::NTuple{NI, PtrVector{Int32}}
 end
 
@@ -159,7 +159,8 @@ Set bit 63 of `idcpu` to mark the particle valid.
     ParticleContainer(geom::JlGeometry, dm::JlDistributionMapping, ba::JlBoxArray; n_real::Integer=4, n_int::Integer=1)
 
 Construct a Pure-SoA `JlParticleContainer` where `x, y, z, idcpu` plus `n_real` runtime
-`Float64` components and `n_int` runtime `Int32` components are stored in contiguous 1D SoA arrays.
+`AMREX_PARTICLE_REAL_TYPE` components and `n_int` runtime `Int32` components are stored in
+contiguous 1D SoA arrays.
 """
 function ParticleContainer(amr::JlAmrCore; n_real::Integer = 4, n_int::Integer = 1)
     return JlParticleContainer(amr, Int32(n_real), Int32(n_int))
@@ -185,29 +186,31 @@ Return a zero-allocation, zero-copy 1D `PtrVector{UInt64}` view of the packed `i
 end
 
 """
-    pos_vecs(pti::Union{JlParIter, ParIterHandle}) -> NTuple{3, PtrVector{Float64}}
+    pos_vecs(pti::Union{JlParIter, ParIterHandle}) -> NTuple{3, PtrVector{AMREX_PARTICLE_REAL_TYPE}}
 
-Return a tuple `(px, py, pz)` of zero-allocation 1D `PtrVector{Float64}` views for particle positions on `pti`.
+Return a tuple `(px, py, pz)` of zero-allocation 1D `PtrVector{AMREX_PARTICLE_REAL_TYPE}` views for particle positions on `pti`.
 """
 @inline function pos_vecs(pti::Union{JlParIter, ParIterHandle})
+    T = AMREX_PARTICLE_REAL_TYPE
     raw = _raw_pti(pti)
     np = Int(@ccall $(_FN_PARITER_NUM_PARTICLES[])(raw::Ptr{Cvoid})::Int64)
-    px = PtrVector{Float64}(@ccall($(_FN_PARITER_POS_PTR[])(raw::Ptr{Cvoid}, Int32(0)::Int32)::Ptr{Float64}), np)
-    py = PtrVector{Float64}(@ccall($(_FN_PARITER_POS_PTR[])(raw::Ptr{Cvoid}, Int32(1)::Int32)::Ptr{Float64}), np)
-    pz = PtrVector{Float64}(@ccall($(_FN_PARITER_POS_PTR[])(raw::Ptr{Cvoid}, Int32(2)::Int32)::Ptr{Float64}), np)
+    px = PtrVector{T}(Ptr{T}(@ccall($(_FN_PARITER_POS_PTR[])(raw::Ptr{Cvoid}, Int32(0)::Int32)::Ptr{Cvoid})), np)
+    py = PtrVector{T}(Ptr{T}(@ccall($(_FN_PARITER_POS_PTR[])(raw::Ptr{Cvoid}, Int32(1)::Int32)::Ptr{Cvoid})), np)
+    pz = PtrVector{T}(Ptr{T}(@ccall($(_FN_PARITER_POS_PTR[])(raw::Ptr{Cvoid}, Int32(2)::Int32)::Ptr{Cvoid})), np)
     return (px, py, pz)
 end
 
 """
-    real_vec(pti::Union{JlParIter, ParIterHandle}, comp::Integer) -> PtrVector{Float64}
+    real_vec(pti::Union{JlParIter, ParIterHandle}, comp::Integer) -> PtrVector{AMREX_PARTICLE_REAL_TYPE}
 
-Return a zero-allocation 1D `PtrVector{Float64}` view of runtime real SoA component `comp` (1-based) on `pti`.
+Return a zero-allocation 1D `PtrVector{AMREX_PARTICLE_REAL_TYPE}` view of runtime real SoA component `comp` (1-based) on `pti`.
 """
 @inline function real_vec(pti::Union{JlParIter, ParIterHandle}, comp::Integer)
+    T = AMREX_PARTICLE_REAL_TYPE
     raw = _raw_pti(pti)
     np = Int(@ccall $(_FN_PARITER_NUM_PARTICLES[])(raw::Ptr{Cvoid})::Int64)
-    ptr = @ccall $(_FN_PARITER_REAL_PTR[])(raw::Ptr{Cvoid}, Int32(comp - 1)::Int32)::Ptr{Float64}
-    return PtrVector{Float64}(ptr, np)
+    ptr = @ccall $(_FN_PARITER_REAL_PTR[])(raw::Ptr{Cvoid}, Int32(comp - 1)::Int32)::Ptr{Cvoid}
+    return PtrVector{T}(Ptr{T}(ptr), np)
 end
 
 """
@@ -223,33 +226,34 @@ Return a zero-allocation 1D `PtrVector{Int32}` view of runtime integer SoA compo
 end
 
 """
-    soa_views(pti::Union{JlParIter, ParIterHandle}, ::Val{NR}, ::Val{NI}) -> SoATileViews{NR, NI}
+    soa_views(pti::Union{JlParIter, ParIterHandle}, ::Val{NR}, ::Val{NI}) -> SoATileViews{AMREX_PARTICLE_REAL_TYPE, NR, NI}
 
 Fetch particle count, `idcpu`, `(px, py, pz)`, `NR` real components, and `NI` integer components
 in a single zero-allocation C++ call.
 """
 @inline function soa_views(pti::Union{JlParIter, ParIterHandle}, ::Val{NR}, ::Val{NI}) where {NR, NI}
+    T = AMREX_PARTICLE_REAL_TYPE
     raw = _raw_pti(pti)
     info = @ccall $(_FN_PARITER_SOA_INFO[])(
         raw::Ptr{Cvoid},
-        Ptr{Ptr{Float64}}(C_NULL)::Ptr{Ptr{Float64}}, Int32(0)::Int32,
+        Ptr{Ptr{Cvoid}}(C_NULL)::Ptr{Ptr{Cvoid}}, Int32(0)::Int32,
         Ptr{Ptr{Int32}}(C_NULL)::Ptr{Ptr{Int32}}, Int32(0)::Int32
     )::_CSoATileInfo
     np = Int(info.np)
     real_vecs = ntuple(
-        c -> PtrVector{Float64}(@ccall($(_FN_PARITER_REAL_PTR[])(raw::Ptr{Cvoid}, Int32(c - 1)::Int32)::Ptr{Float64}), np),
+        c -> PtrVector{T}(Ptr{T}(@ccall($(_FN_PARITER_REAL_PTR[])(raw::Ptr{Cvoid}, Int32(c - 1)::Int32)::Ptr{Cvoid})), np),
         Val(NR)
     )
     int_vecs = ntuple(
         c -> PtrVector{Int32}(@ccall($(_FN_PARITER_INT_PTR[])(raw::Ptr{Cvoid}, Int32(c - 1)::Int32)::Ptr{Int32}), np),
         Val(NI)
     )
-    return SoATileViews{NR, NI}(
+    return SoATileViews{T, NR, NI}(
         np,
         PtrVector{UInt64}(info.idcpu, np),
-        PtrVector{Float64}(info.px, np),
-        PtrVector{Float64}(info.py, np),
-        PtrVector{Float64}(info.pz, np),
+        PtrVector{T}(Ptr{T}(info.px), np),
+        PtrVector{T}(Ptr{T}(info.py), np),
+        PtrVector{T}(Ptr{T}(info.pz), np),
         real_vecs,
         int_vecs,
     )
@@ -268,31 +272,37 @@ Return a zero-allocation 1D `PtrVector{UInt64}` view of the packed `idcpu` array
 end
 
 """
-    tile_pos_vecs(pc::JlParticleContainer, lev::Integer, grid_id::Integer, tile_id::Integer) -> NTuple{3, PtrVector{Float64}}
+    tile_pos_vecs(pc::JlParticleContainer, lev::Integer, grid_id::Integer, tile_id::Integer) -> NTuple{3, PtrVector{AMREX_PARTICLE_REAL_TYPE}}
 
-Return `(px, py, pz)` zero-allocation 1D `PtrVector{Float64}` views on tile `(lev, grid_id, tile_id)`.
+Return `(px, py, pz)` zero-allocation 1D `PtrVector{AMREX_PARTICLE_REAL_TYPE}` views on tile `(lev, grid_id, tile_id)`.
 """
 @inline function tile_pos_vecs(pc::JlParticleContainer, lev::Integer, grid_id::Integer, tile_id::Integer)
+    T = AMREX_PARTICLE_REAL_TYPE
     l, g, t = Int32(lev), Int32(grid_id), Int32(tile_id)
     info = @ccall $(_FN_TILE_SOA_INFO[])(
         pc.cpp_object::Ptr{Cvoid}, l::Int32, g::Int32, t::Int32,
-        Ptr{Ptr{Float64}}(C_NULL)::Ptr{Ptr{Float64}}, Int32(0)::Int32,
+        Ptr{Ptr{Cvoid}}(C_NULL)::Ptr{Ptr{Cvoid}}, Int32(0)::Int32,
         Ptr{Ptr{Int32}}(C_NULL)::Ptr{Ptr{Int32}}, Int32(0)::Int32
     )::_CSoATileInfo
     np = Int(info.np)
-    return (PtrVector{Float64}(info.px, np), PtrVector{Float64}(info.py, np), PtrVector{Float64}(info.pz, np))
+    return (
+        PtrVector{T}(Ptr{T}(info.px), np),
+        PtrVector{T}(Ptr{T}(info.py), np),
+        PtrVector{T}(Ptr{T}(info.pz), np),
+    )
 end
 
 """
-    tile_real_vec(pc::JlParticleContainer, lev::Integer, grid_id::Integer, tile_id::Integer, comp::Integer) -> PtrVector{Float64}
+    tile_real_vec(pc::JlParticleContainer, lev::Integer, grid_id::Integer, tile_id::Integer, comp::Integer) -> PtrVector{AMREX_PARTICLE_REAL_TYPE}
 
-Return a zero-allocation 1D `PtrVector{Float64}` view of runtime real component `comp` (1-based) on tile `(lev, grid_id, tile_id)`.
+Return a zero-allocation 1D `PtrVector{AMREX_PARTICLE_REAL_TYPE}` view of runtime real component `comp` (1-based) on tile `(lev, grid_id, tile_id)`.
 """
 @inline function tile_real_vec(pc::JlParticleContainer, lev::Integer, grid_id::Integer, tile_id::Integer, comp::Integer)
+    T = AMREX_PARTICLE_REAL_TYPE
     l, g, t = Int32(lev), Int32(grid_id), Int32(tile_id)
     np = Int(@ccall $(_FN_TILE_NUM_PARTICLES[])(pc.cpp_object::Ptr{Cvoid}, l::Int32, g::Int32, t::Int32)::Int64)
-    ptr = @ccall $(_FN_TILE_REAL_PTR[])(pc.cpp_object::Ptr{Cvoid}, l::Int32, g::Int32, t::Int32, Int32(comp - 1)::Int32)::Ptr{Float64}
-    return PtrVector{Float64}(ptr, np)
+    ptr = @ccall $(_FN_TILE_REAL_PTR[])(pc.cpp_object::Ptr{Cvoid}, l::Int32, g::Int32, t::Int32, Int32(comp - 1)::Int32)::Ptr{Cvoid}
+    return PtrVector{T}(Ptr{T}(ptr), np)
 end
 
 """
@@ -309,7 +319,7 @@ end
 
 """
     tile_soa_views(pc::JlParticleContainer, lev::Integer, grid_id::Integer, tile_id::Integer,
-                   ::Val{NR}, ::Val{NI}) -> SoATileViews{NR, NI}
+                   ::Val{NR}, ::Val{NI}) -> SoATileViews{AMREX_PARTICLE_REAL_TYPE, NR, NI}
 
 Fetch all SoA pointers for tile `(lev, grid_id, tile_id)` in a single `DefineAndReturnParticleTile` lookup.
 """
@@ -317,27 +327,28 @@ Fetch all SoA pointers for tile `(lev, grid_id, tile_id)` in a single `DefineAnd
         pc::JlParticleContainer, lev::Integer, grid_id::Integer, tile_id::Integer,
         ::Val{NR}, ::Val{NI}
     ) where {NR, NI}
+    T = AMREX_PARTICLE_REAL_TYPE
     l, g, t = Int32(lev), Int32(grid_id), Int32(tile_id)
     info = @ccall $(_FN_TILE_SOA_INFO[])(
         pc.cpp_object::Ptr{Cvoid}, l::Int32, g::Int32, t::Int32,
-        Ptr{Ptr{Float64}}(C_NULL)::Ptr{Ptr{Float64}}, Int32(0)::Int32,
+        Ptr{Ptr{Cvoid}}(C_NULL)::Ptr{Ptr{Cvoid}}, Int32(0)::Int32,
         Ptr{Ptr{Int32}}(C_NULL)::Ptr{Ptr{Int32}}, Int32(0)::Int32
     )::_CSoATileInfo
     np = Int(info.np)
     real_vecs = ntuple(
-        c -> PtrVector{Float64}(@ccall($(_FN_TILE_REAL_PTR[])(pc.cpp_object::Ptr{Cvoid}, l::Int32, g::Int32, t::Int32, Int32(c - 1)::Int32)::Ptr{Float64}), np),
+        c -> PtrVector{T}(Ptr{T}(@ccall($(_FN_TILE_REAL_PTR[])(pc.cpp_object::Ptr{Cvoid}, l::Int32, g::Int32, t::Int32, Int32(c - 1)::Int32)::Ptr{Cvoid})), np),
         Val(NR)
     )
     int_vecs = ntuple(
         c -> PtrVector{Int32}(@ccall($(_FN_TILE_INT_PTR[])(pc.cpp_object::Ptr{Cvoid}, l::Int32, g::Int32, t::Int32, Int32(c - 1)::Int32)::Ptr{Int32}), np),
         Val(NI)
     )
-    return SoATileViews{NR, NI}(
+    return SoATileViews{T, NR, NI}(
         np,
         PtrVector{UInt64}(info.idcpu, np),
-        PtrVector{Float64}(info.px, np),
-        PtrVector{Float64}(info.py, np),
-        PtrVector{Float64}(info.pz, np),
+        PtrVector{T}(Ptr{T}(info.px), np),
+        PtrVector{T}(Ptr{T}(info.py), np),
+        PtrVector{T}(Ptr{T}(info.pz), np),
         real_vecs,
         int_vecs,
     )
@@ -365,14 +376,14 @@ end
     each_particle_tile_threaded(f::Function, pc::JlParticleContainer, lev::Integer=0,
                                 ::Val{NR}=Val(4), ::Val{NI}=Val(1))
 
-Collect all active particle tiles `(gid, tid, views::SoATileViews{NR, NI})` on level `lev`
+Collect all active particle tiles `(gid, tid, views::SoATileViews{AMREX_PARTICLE_REAL_TYPE, NR, NI})` on level `lev`
 and execute `f(gid, tid, views)` across Julia threads (`Threads.@threads :static`).
 """
 function each_particle_tile_threaded(
         f::F, pc::JlParticleContainer, lev::Integer = 0,
         ::Val{NR} = Val(4), ::Val{NI} = Val(1)
     ) where {F, NR, NI}
-    tiles = Vector{Tuple{Int32, Int32, SoATileViews{NR, NI}}}()
+    tiles = Vector{Tuple{Int32, Int32, SoATileViews{AMREX_PARTICLE_REAL_TYPE, NR, NI}}}()
     pti = _acquire_pariter(pc, lev)
     try
         while is_valid(pti)

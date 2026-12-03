@@ -801,12 +801,13 @@ end
 Compute physical coordinates of the center of 0-based AMReX cell `(i, j, k)`.
 """
 @inline function cell_center(
-        plo::NTuple{3, Float64}, dx::NTuple{3, Float64}, i::Int, j::Int, k::Int
-    )::NTuple{3, Float64}
+        plo::NTuple{3, T}, dx::NTuple{3, T}, i::Int, j::Int, k::Int
+    )::NTuple{3, T} where {T <: AbstractFloat}
+    half = T(0.5)
     return (
-        plo[1] + (i + 0.5) * dx[1],
-        plo[2] + (j + 0.5) * dx[2],
-        plo[3] + (k + 0.5) * dx[3],
+        plo[1] + (T(i) + half) * dx[1],
+        plo[2] + (T(j) + half) * dx[2],
+        plo[3] + (T(k) + half) * dx[3],
     )
 end
 

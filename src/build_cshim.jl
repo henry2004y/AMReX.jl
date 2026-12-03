@@ -8,9 +8,20 @@ function _detect_amrex_config(amrex_inc::String)
             use_omp = occursin(r"#\s*define\s+AMREX_USE_OMP\b", txt),
             use_mpi = occursin(r"#\s*define\s+AMREX_USE_MPI\b", txt),
             use_gpu_rdc = occursin(r"#\s*define\s+AMREX_USE_GPU_RDC\b", txt),
+            use_float = occursin(r"#\s*define\s+AMREX_USE_FLOAT\b", txt),
+            use_single_precision_particles = occursin(
+                r"#\s*define\s+AMREX_SINGLE_PRECISION_PARTICLES\b", txt
+            ),
         )
     end
-    return (use_cuda = false, use_omp = true, use_mpi = true, use_gpu_rdc = false)
+    return (
+        use_cuda = false,
+        use_omp = true,
+        use_mpi = true,
+        use_gpu_rdc = false,
+        use_float = false,
+        use_single_precision_particles = false,
+    )
 end
 
 function _find_amrex_library(amrex_prefix::String)
@@ -64,6 +75,22 @@ function _detect_cuda_arch(amrex_prefix::String, amrex_libdir::String)
     catch
     end
     return "80"
+end
+
+function _detect_cuda_fast_math(amrex_prefix::String, amrex_libdir::String)::Bool
+    for meta_path in (
+            joinpath(amrex_libdir, "pkgconfig", "amrex.pc"),
+            joinpath(amrex_prefix, "lib", "pkgconfig", "amrex.pc"),
+            joinpath(amrex_prefix, "lib64", "pkgconfig", "amrex.pc"),
+            joinpath(amrex_libdir, "cmake", "AMReX", "AMReXConfig.cmake"),
+            joinpath(amrex_prefix, "lib", "cmake", "AMReX", "AMReXConfig.cmake"),
+            joinpath(amrex_prefix, "lib64", "cmake", "AMReX", "AMReXConfig.cmake"),
+        )
+        if isfile(meta_path) && occursin(r"-{1,2}use_fast_math\b", read(meta_path, String))
+            return true
+        end
+    end
+    return false
 end
 
 function _detect_mpi_flags(use_mpi::Bool, is_jll::Bool)
@@ -210,6 +237,8 @@ function build_cshim(;
                 "-Xcompiler", "-fPIC",
             ]
             cfg.use_gpu_rdc && push!(nvcc_cmd, "--relocatable-device-code=true")
+            _detect_cuda_fast_math(amrex_prefix, amrex_lib) &&
+                push!(nvcc_cmd, "--use_fast_math")
             if !isempty(ccbin)
                 push!(nvcc_cmd, "-ccbin", ccbin)
             end

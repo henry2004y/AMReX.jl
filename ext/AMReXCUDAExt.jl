@@ -46,7 +46,9 @@ Wrap the device-resident `IArrayBox` pointer of `imf` at `mfi` as a zero-copy, `
     return _device_array4_typed(Int32, v.ptr, v.lo, v.dims)
 end
 
-@inline function _to_device_soa(::Type{T}, v::AMReX.SoATileViews{NR, NI}) where {T, NR, NI}
+@inline function _to_device_soa(
+        ::Type{T}, v::AMReX.SoATileViews{T, NR, NI},
+    ) where {T <: AbstractFloat, NR, NI}
     np = v.np
     idcpu = _device_ptrvec(UInt64, v.idcpu.ptr, np)
     px = _device_ptrvec(T, v.px.ptr, np)

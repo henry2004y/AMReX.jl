@@ -3,22 +3,20 @@
 # ============================================================================
 
 """
-    amrex_real_type() -> DataType
+    amrex_real_type()
 
-Return the floating-point scalar type (`Float64` or `Float32`) matching `amrex::Real` in the
-active `libamrex` C++ shim.
+Return the compile-time floating-point scalar type (`Float64` or `Float32`) matching
+`amrex::Real` in the configured AMReX build (`AMREX_REAL_TYPE`).
 """
-@inline amrex_real_type()::DataType =
-    (@ccall $(_FN_REAL_SIZEOF[])()::Int32) == Int32(4) ? Float32 : Float64
+@inline amrex_real_type() = AMREX_REAL_TYPE
 
 """
-    amrex_particle_real_type() -> DataType
+    amrex_particle_real_type()
 
-Return the particle coordinate/attribute scalar type (`Float64` or `Float32`) matching
-`amrex::ParticleReal` in the active `libamrex` C++ shim.
+Return the compile-time particle coordinate/attribute scalar type (`Float64` or `Float32`)
+matching `amrex::ParticleReal` in the configured AMReX build (`AMREX_PARTICLE_REAL_TYPE`).
 """
-@inline amrex_particle_real_type()::DataType =
-    (@ccall $(_FN_PARTICLE_REAL_SIZEOF[])()::Int32) == Int32(4) ? Float32 : Float64
+@inline amrex_particle_real_type() = AMREX_PARTICLE_REAL_TYPE
 
 """
     amrex_gpu_device_id() -> Int32
@@ -471,9 +469,8 @@ function batched_mf_descriptor(mf::JlMultiFab)
     if is_device_accessible(mf)
         return _gpu_batched_mf_descriptor(mf)
     end
-    T = amrex_real_type()
     raw = _collect_raw_fab_batch(mf)
-    return _host_batched_mf_descriptor(T, raw)
+    return _host_batched_mf_descriptor(AMREX_REAL_TYPE, raw)
 end
 
 function batched_mf_descriptor(imf::JliMultiFab)

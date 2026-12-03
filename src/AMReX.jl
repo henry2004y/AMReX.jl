@@ -154,6 +154,26 @@ end
 
 include("build_cshim.jl")
 
+function _compile_time_amrex_config()
+    amrex_prefix = @load_preference("amrex_prefix", nothing)
+    amrex_dir = amrex_prefix !== nothing ? amrex_prefix :
+        (AMReX_jll.is_available() ? AMReX_jll.artifact_dir : "")
+    isempty(amrex_dir) && return (
+        use_cuda = false,
+        use_omp = true,
+        use_mpi = true,
+        use_gpu_rdc = false,
+        use_float = false,
+        use_single_precision_particles = false,
+    )
+    return _detect_amrex_config(joinpath(amrex_dir, "include"))
+end
+
+const _AMREX_BUILD_CFG = _compile_time_amrex_config()
+const AMREX_REAL_TYPE = _AMREX_BUILD_CFG.use_float ? Float32 : Float64
+const AMREX_PARTICLE_REAL_TYPE =
+    _AMREX_BUILD_CFG.use_single_precision_particles ? Float32 : Float64
+
 function get_shim_library_path()
     custom_lib = @load_preference("custom_shim_lib", nothing)
     if custom_lib !== nothing && isfile(custom_lib)
@@ -302,6 +322,20 @@ function __init__()
     h = Libdl.dlopen(shim_path, Libdl.RTLD_LOCAL | Libdl.RTLD_LAZY)
     _SHIM_HANDLE[] = h
     _resolve_c_symbols!(h)
+    real_sz = Int(@ccall $(_FN_REAL_SIZEOF[])()::Int32)
+    preal_sz = Int(@ccall $(_FN_PARTICLE_REAL_SIZEOF[])()::Int32)
+    real_sz == sizeof(AMREX_REAL_TYPE) || throw(
+        ErrorException(
+            "AMReX.jl AMREX_REAL_TYPE ($AMREX_REAL_TYPE) does not match loaded shim sizeof(amrex::Real)=$real_sz. " *
+                "Run AMReX.set_amrex_prefix!(...) and restart Julia.",
+        ),
+    )
+    preal_sz == sizeof(AMREX_PARTICLE_REAL_TYPE) || throw(
+        ErrorException(
+            "AMReX.jl AMREX_PARTICLE_REAL_TYPE ($AMREX_PARTICLE_REAL_TYPE) does not match loaded shim sizeof(amrex::ParticleReal)=$preal_sz. " *
+                "Run AMReX.set_amrex_prefix!(...) and restart Julia.",
+        ),
+    )
     _ERROR_EST_TRAMPOLINE[] = @cfunction(_amrex_error_est_trampoline, Cvoid, (UInt64, Cint, UInt64, Cdouble))
     return nothing
 end
@@ -534,7 +568,7 @@ Finalize the AMReX runtime and release global AMReX arenas and resources.
 function amrex_finalize end
 
 export amrex_init, amrex_init_with_options, ensure_amrex_init, amrex_initialized, amrex_finalize, set_omp_num_threads!
-export is_gpu_build, is_device_accessible, is_host_accessible, amrex_real_type, amrex_particle_real_type
+export is_gpu_build, is_device_accessible, is_host_accessible, AMREX_REAL_TYPE, AMREX_PARTICLE_REAL_TYPE, amrex_real_type, amrex_particle_real_type
 export amrex_gpu_device_id, amrex_gpu_aware_mpi, sync_amrex_gpu_stream!, amrex_gpu_stream_ptr
 export set_external_gpu_stream!, reset_external_gpu_stream!, with_external_gpu_stream, arena_free_unused!
 export pinned_multifab, pinned_imultifab, copy_mf_to_host!, copy_mf_to_device!
@@ -622,21 +656,25 @@ export vismf_write, vismf_read!, vismf_exist, set_amrex_prefix!
         w_inv = make_invalid_idcpu(w)
         _ = make_valid_idcpu(w_inv)
 
-        buf = Vector{Float64}(undef, 8)
-        fill!(buf, 1.0)
+        buf = Vector{AMREX_REAL_TYPE}(undef, 8)
+        fill!(buf, one(AMREX_REAL_TYPE))
         GC.@preserve buf begin
-            v4 = Array4View{Float64}(pointer(buf), (0, 0, 0), (2, 2, 2, 1))
-            v4[0, 0, 0, 1] = 2.0
+            v4 = Array4View{AMREX_REAL_TYPE}(pointer(buf), (0, 0, 0), (2, 2, 2, 1))
+            v4[0, 0, 0, 1] = AMREX_REAL_TYPE(2)
             _ = v4[0, 0, 0, 1]
-            pv = PtrVector{Float64}(pointer(buf), 8)
-            pv[1] = 3.0
+        end
+        pbuf = Vector{AMREX_PARTICLE_REAL_TYPE}(undef, 8)
+        fill!(pbuf, one(AMREX_PARTICLE_REAL_TYPE))
+        GC.@preserve pbuf begin
+            pv = PtrVector{AMREX_PARTICLE_REAL_TYPE}(pointer(pbuf), 8)
+            pv[1] = AMREX_PARTICLE_REAL_TYPE(3)
             _ = pv[1]
         end
         ibx = IndexBox((0, 0, 0), (1, 1, 1), (false, false, false))
         _ = bounds(ibx)
         pool = ScratchMultiFabPool()
         _ = invalidate_scratch_pool!(pool)
-        dv = MPIDistVector([1.0, 2.0])
+        dv = GenericMPIDistVector(AMREX_REAL_TYPE[1, 2])
         _ = copy(dv)
     end
 end

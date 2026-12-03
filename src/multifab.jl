@@ -131,7 +131,8 @@ end
 """
     MultiFab(ba::JlBoxArray, dm::JlDistributionMapping, ncomp::Integer, nghost::Union{Integer, NTuple{3, Integer}})
 
-Allocate an AMReX `JlMultiFab` (`Float64`) with `ncomp` components and `nghost` guard cells.
+Allocate an AMReX `JlMultiFab` (`amrex::Real`, i.e., `AMREX_REAL_TYPE`) with `ncomp`
+components and `nghost` guard cells.
 """
 function MultiFab(
         ba::JlBoxArray, dm::JlDistributionMapping,
@@ -173,20 +174,20 @@ function iMultiFab(
 end
 
 """
-    array4(mf::JlMultiFab, mfi::Union{JlMFIter, MFIterHandle, TileHandle}) -> Array4View{Float64}
+    array4(mf::JlMultiFab, mfi::Union{JlMFIter, MFIterHandle, TileHandle}) -> Array4View{AMREX_REAL_TYPE}
 
-Return a zero-allocation, zero-copy 4D `Array4View{Float64}` view `(i, j, k, n)` over the
+Return a zero-allocation, zero-copy 4D `Array4View{AMREX_REAL_TYPE}` view `(i, j, k, n)` over the
 local `FArrayBox` at `mfi`, where `(i, j, k)` spans the full allocated `fab_box`
 (including ghost cells) in 0-based AMReX coordinates and `n` spans `1:n_comp(mf)`.
 """
 @inline function array4(mf::JlMultiFab, mfi::Union{JlMFIter, MFIterHandle})
     fv = @ccall $(_FN_FAB_VIEW[])(mf.cpp_object::Ptr{Cvoid}, _raw_mfi(mfi)::Ptr{Cvoid})::_CFabView
-    return _cfab_to_view(Float64, fv)
+    return _cfab_to_view(AMREX_REAL_TYPE, fv)
 end
 
 @inline function array4(mf::JlMultiFab, th::TileHandle)
     fv = @ccall $(_FN_FAB_VIEW_BY_GID[])(mf.cpp_object::Ptr{Cvoid}, th.gid::Int32)::_CFabView
-    return _cfab_to_view(Float64, fv)
+    return _cfab_to_view(AMREX_REAL_TYPE, fv)
 end
 
 """
@@ -253,7 +254,7 @@ function each_fab_threaded(f::F, mf::JlMultiFab; tiling::Bool = true) where {F}
         return each_fab(f, mf; tiling = tiling)
     end
     nloc = Int(local_size(mf))
-    tiles = Vector{Tuple{TileHandle, Array4View{Float64}}}()
+    tiles = Vector{Tuple{TileHandle, Array4View{AMREX_REAL_TYPE}}}()
     sizehint!(tiles, nloc)
     mfi = _acquire_mfiter(mf, tiling)
     try
