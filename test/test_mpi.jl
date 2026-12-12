@@ -7,7 +7,16 @@ using LinearAlgebra: mul!, norm
 using LinearOperators: LinearOperator
 
 if !amrex_initialized()
-    amrex_init(false)
+    if is_gpu_build()
+        amrex_init(;
+            use_parmparse = false,
+            managed_arena = true,
+            use_gpu_aware_mpi = false,
+            arena_init_size = 256 * 1024^2,
+        )
+    else
+        amrex_init(false)
+    end
 end
 
 try

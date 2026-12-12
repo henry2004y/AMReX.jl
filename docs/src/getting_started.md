@@ -2,7 +2,7 @@
 
 ## Installation
 
-`AMReX.jl` uses `AMReX_jll` and `CxxWrap.jl` to compile a lightweight C++20 shim (`libamrex_jl_shim.so`) into `Scratch.jl` storage automatically upon first load (requiring a C++20 compiler with OpenMP support, defaulting to `g++` via `ENV["CXX"]`).
+`AMReX.jl` uses prebuilt binaries from `jlamrex_jll` (wrapping `AMReX_jll` and `libcxxwrap_julia_jll`) for both CPU + MPI and CUDA 13.2 builds—no local compiler is required (Julia ≥ 1.13).
 
 ```julia
 using Pkg

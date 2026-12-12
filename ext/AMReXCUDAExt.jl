@@ -25,7 +25,7 @@ AMReX build (`is_gpu_build() == true`).
         mf::AMReX.JlMultiFab,
         mfi::Union{AMReX.JlMFIter, AMReX.MFIterHandle, AMReX.TileHandle},
     )
-    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_array4 requires a GPU-enabled AMReX build (see AMReX.set_amrex_prefix!)"))
+    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_array4 requires a GPU-enabled AMReX build (requires a GPU-enabled jlamrex_jll or custom libjlamrex via AMReX.set_jlamrex_lib!)"))
     v = AMReX.array4(mf, mfi)
     T = AMReX.amrex_real_type()
     return _device_array4_typed(T, v.ptr, v.lo, v.dims)
@@ -41,7 +41,7 @@ Wrap the device-resident `IArrayBox` pointer of `imf` at `mfi` as a zero-copy, `
         imf::AMReX.JliMultiFab,
         mfi::Union{AMReX.JlMFIter, AMReX.MFIterHandle, AMReX.TileHandle},
     )
-    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_iarray4 requires a GPU-enabled AMReX build (see AMReX.set_amrex_prefix!)"))
+    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_iarray4 requires a GPU-enabled AMReX build (requires a GPU-enabled jlamrex_jll or custom libjlamrex via AMReX.set_jlamrex_lib!)"))
     v = AMReX.iarray4(imf, mfi)
     return _device_array4_typed(Int32, v.ptr, v.lo, v.dims)
 end
@@ -74,7 +74,7 @@ positions and runtime real/integer SoA arrays for GPU `KernelAbstractions` kerne
         ::Val{NR},
         ::Val{NI},
     ) where {NR, NI}
-    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_soa_views requires a GPU-enabled AMReX build (see AMReX.set_amrex_prefix!)"))
+    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_soa_views requires a GPU-enabled AMReX build (requires a GPU-enabled jlamrex_jll or custom libjlamrex via AMReX.set_jlamrex_lib!)"))
     v = AMReX.soa_views(pti, Val(NR), Val(NI))
     T = AMReX.amrex_particle_real_type()
     return _to_device_soa(T, v)
@@ -88,7 +88,7 @@ end
         ::Val{NR},
         ::Val{NI},
     ) where {NR, NI}
-    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_soa_views requires a GPU-enabled AMReX build (see AMReX.set_amrex_prefix!)"))
+    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_soa_views requires a GPU-enabled AMReX build (requires a GPU-enabled jlamrex_jll or custom libjlamrex via AMReX.set_jlamrex_lib!)"))
     v = AMReX.tile_soa_views(pc, lev, gid, tid, Val(NR), Val(NI))
     T = AMReX.amrex_particle_real_type()
     return _to_device_soa(T, v)
@@ -100,7 +100,7 @@ end
 Return zero-copy `CuDeviceVector{Int32}` views over the `offsets` and `perm` arrays owned by `bins`.
 """
 @inline function AMReX.device_bin_views(bins::AMReX.JlDenseBins)
-    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_bin_views requires a GPU-enabled AMReX build (see AMReX.set_amrex_prefix!)"))
+    AMReX.is_gpu_build() || throw(ErrorException("AMReX.device_bin_views requires a GPU-enabled AMReX build (requires a GPU-enabled jlamrex_jll or custom libjlamrex via AMReX.set_jlamrex_lib!)"))
     nb = AMReX.num_bins(bins)
     ni = AMReX.num_items(bins)
     offsets = _device_ptrvec(Int32, AMReX.bin_offsets_ptr(bins), nb > 0 ? nb + 1 : 0)

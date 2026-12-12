@@ -6,7 +6,7 @@
 [![Coverage](https://codecov.io/gh/henry2004y/AMReX.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/henry2004y/AMReX.jl)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-High-performance Julia bindings for the [AMReX](https://amrex-codes.github.io/amrex/) C++ framework for block-structured Adaptive Mesh Refinement (AMR), powered by [`CxxWrap.jl`](https://github.com/JuliaInterop/CxxWrap.jl) and [`AMReX_jll.jl`](https://github.com/JuliaBinaryWrappers/AMReX_jll.jl).
+High-performance Julia bindings for the [AMReX](https://amrex-codes.github.io/amrex/) C++ framework for block-structured Adaptive Mesh Refinement (AMR), powered by [`CxxWrap.jl`](https://github.com/JuliaInterop/CxxWrap.jl), [`jlamrex_jll.jl`](https://github.com/JuliaBinaryWrappers/jlamrex_jll.jl), and [`AMReX_jll.jl`](https://github.com/JuliaBinaryWrappers/AMReX_jll.jl).
 
 ## Key Features
 
@@ -20,19 +20,23 @@ High-performance Julia bindings for the [AMReX](https://amrex-codes.github.io/am
 
 ## Installation
 
+Requires Julia ≥ 1.13.
+
 ```julia
 using Pkg
 Pkg.add("AMReX")
 ```
 
-On first load, `AMReX.jl` compiles its lightweight C++20 shim library into `Scratch.jl` storage against `AMReX_jll` and `libcxxwrap_julia_jll`. This requires a C++20 compiler with OpenMP support (defaulting to `g++`, configurable via `ENV["CXX"]`), and is currently supported on Linux out of the box (for custom or GPU-enabled builds, see `set_amrex_prefix!`).
+`AMReX.jl` downloads prebuilt binaries via `jlamrex_jll` (built from [`jlamrex`](https://github.com/henry2004y/jlamrex)) for both CPU + MPI and CUDA 13.2 platforms—no local C++ compiler is required.
 
-To switch between the default `AMReX_jll` binary and a custom local AMReX installation via `Preferences.jl`:
+To switch between the default `jlamrex_jll` artifact and a manually built local `libjlamrex` shared library (e.g., for custom GPU architectures, single-precision AMReX, or system MPI) via `Preferences.jl`:
 
 ```julia
 using AMReX
-set_amrex_prefix!("/path/to/custom/amrex/install") # or `nothing` to restore AMReX_jll default
+set_jlamrex_lib!("/path/to/install/lib/libjlamrex.so") # or `nothing` to restore jlamrex_jll default
 ```
+
+You can also override the JLL artifact directly via `[jlamrex_jll] libjlamrex_path` in `LocalPreferences.toml`. See the [GPU & Custom AMReX Builds](docs/src/gpu_preferences.md) guide for details.
 
 ## Quick Start
 
@@ -84,12 +88,12 @@ amrex_finalize()
 
 ## Running with MPI
 
-You can launch multi-process MPI scripts using the MPICH `mpiexec` bundled with `AMReX_jll`:
+You can launch multi-process MPI scripts using the MPICH `mpiexec` bundled with `jlamrex_jll` (`AMReX_jll`):
 
 ```bash
 julia --project=AMReX.jl -e '
-using AMReX_jll
-run(`$(AMReX_jll.MPICH_jll.mpiexec()) -n 2 env -u LD_LIBRARY_PATH $(Base.julia_cmd()) --project=AMReX.jl my_script.jl`)
+using AMReX
+run(`$(AMReX.jlamrex_jll.MPICH_jll.mpiexec()) -n 2 env -u LD_LIBRARY_PATH $(Base.julia_cmd()) --project=AMReX.jl my_script.jl`)
 '
 ```
 
@@ -110,7 +114,7 @@ You can also run individual test suites via `test_args` or run the 2-rank MPI te
 julia --project=AMReX.jl -e 'using Pkg; Pkg.test(; test_args=["mlmg", "mpi"])'
 
 # Run the 2-rank MPI test script directly
-julia --project=AMReX.jl -e 'using AMReX_jll; run(`$(AMReX_jll.MPICH_jll.mpiexec()) -n 2 $(Base.julia_cmd()) --project=AMReX.jl AMReX.jl/test/test_mpi.jl`)'
+julia --project=AMReX.jl -e 'using AMReX; run(`$(AMReX.jlamrex_jll.MPICH_jll.mpiexec()) -n 2 env -u LD_LIBRARY_PATH $(Base.julia_cmd()) --project=AMReX.jl AMReX.jl/test/test_mpi.jl`)'
 ```
 
 ## License

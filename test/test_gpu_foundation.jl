@@ -6,19 +6,27 @@ using LinearOperators: LinearOperator
     ensure_amrex_init()
     @test amrex_initialized()
 
-    # 1. Runtime & type introspection (CPU AMReX_jll defaults)
+    # 1. Runtime & type introspection (CPU and GPU builds)
     @test AMREX_REAL_TYPE === amrex_real_type()
     @test AMREX_PARTICLE_REAL_TYPE === amrex_particle_real_type()
     @test amrex_real_type() === Float64
     @test amrex_particle_real_type() === Float64
-    @test is_gpu_build() == false
-    @test amrex_gpu_device_id() == Int32(-1)
-    @test bind_cuda_device!() == -1
-    @test amrex_gpu_aware_mpi() == false
-    @test amrex_gpu_stream_ptr() == C_NULL
+    gpu = is_gpu_build()
+    if gpu
+        @test amrex_gpu_device_id() >= Int32(0)
+        @test bind_cuda_device!() >= 0
+        @test amrex_gpu_aware_mpi() == false
+        @test amrex_gpu_stream_ptr() isa Ptr{Cvoid}
+        @test with_external_gpu_stream(() -> 42, amrex_gpu_stream_ptr()) == 42
+    else
+        @test amrex_gpu_device_id() == Int32(-1)
+        @test bind_cuda_device!() == -1
+        @test amrex_gpu_aware_mpi() == false
+        @test amrex_gpu_stream_ptr() == C_NULL
+        @test with_external_gpu_stream(() -> 42, C_NULL) == 42
+    end
     @test sync_amrex_gpu_stream!() === nothing
     @test arena_free_unused!() === nothing
-    @test with_external_gpu_stream(() -> 42, C_NULL) == 42
 
     # 2. Device accessibility queries & pinned staging round-trip (valid-only and anisotropic ghosts)
     amr = build_amrcore(
@@ -32,9 +40,9 @@ using LinearOperators: LinearOperator
     mf = MultiFab(ba0, dm0, 2, (1, 1, 0))
     imf = iMultiFab(ba0, dm0, 1, (1, 1, 0))
     tb = TagBoxArray(ba0, dm0, 0)
-    @test is_device_accessible(mf) == false
-    @test is_device_accessible(imf) == false
-    @test is_device_accessible(tb) == false
+    @test is_device_accessible(mf) == gpu
+    @test is_device_accessible(imf) == gpu
+    @test is_device_accessible(tb) == gpu
     @test is_host_accessible(mf) == true
     @test is_host_accessible(imf) == true
     @test is_host_accessible(tb) == true
@@ -119,7 +127,7 @@ using LinearOperators: LinearOperator
         max_level = 0, max_grid_size = (4, 4, 2),
     )
     pc = ParticleContainer(amr_p; n_real = 1, n_int = 0)
-    @test is_device_accessible(pc) == false
+    @test is_device_accessible(pc) == gpu
     @test is_host_accessible(pc) == true
     g_p = geom(amr_p, 0)
     plo_p = prob_lo_tuple(g_p)
@@ -128,8 +136,8 @@ using LinearOperators: LinearOperator
 
     mf_p = allocate_cell_mf(amr_p, 0, 1, 0)
     bins = DenseBins()
-    @test is_device_accessible(bins) == false
-    @test is_host_accessible(bins) == true
+    @test is_device_accessible(bins) == gpu
+    @test is_host_accessible(bins) == !gpu
     if parallel_ioprocessor() || local_size(mf_p) > 0
         # Target cells (0-based): p1 -> (0, 0, 0), p2 -> (2, 1, 1), p3 -> (0, 0, 0), p4 -> (3, 3, 1)
         pts = (
@@ -156,17 +164,23 @@ using LinearOperators: LinearOperator
                 pz[idx] = p[3]
             end
             build_particle_bins!(bins, pc, 0, gid, tid, vbx, plo_p, inv_dx_p)
+            sync_amrex_gpu_stream!()
             @test num_bins(bins) == 4 * 4 * 2
             @test num_items(bins) == length(pts)
             offs = bin_offsets_view(bins)
             perm = bin_perm_view(bins)
             @test length(offs) == num_bins(bins) + 1
             @test length(perm) == length(pts)
-            @test offs[1] == 0
-            @test offs[end] == length(pts)
-            for b in 1:num_bins(bins)
-                slice = sort(Int[perm[k + 1] for k in offs[b]:(offs[b + 1] - 1)])
-                @test slice == get(expected_bins, b, Int[])
+            if is_host_accessible(bins)
+                @test offs[1] == 0
+                @test offs[end] == length(pts)
+                for b in 1:num_bins(bins)
+                    slice = sort(Int[perm[k + 1] for k in offs[b]:(offs[b + 1] - 1)])
+                    @test slice == get(expected_bins, b, Int[])
+                end
+            else
+                @test AMReX.bin_offsets_ptr(bins) != C_NULL
+                @test AMReX.bin_perm_ptr(bins) != C_NULL
             end
         end
         each_particle_tile(pc, 0) do pti
@@ -176,7 +190,19 @@ using LinearOperators: LinearOperator
     end
 
     # 4. BatchedMFDescriptor + OffsetDeviceArray4
-    desc_mf = batched_mf_descriptor(mf)
+    if is_device_accessible(mf) && Base.get_extension(AMReX, :AMReXCUDAExt) === nothing
+        @test_throws ErrorException batched_mf_descriptor(mf)
+        @test_throws ErrorException batched_mf_descriptor(imf)
+        desc_mf = AMReX._host_batched_mf_descriptor(
+            AMREX_REAL_TYPE, AMReX._collect_raw_fab_batch(mf),
+        )
+        desc_imf = AMReX._host_batched_mf_descriptor(
+            Int32, AMReX._collect_raw_fab_batch(imf),
+        )
+    else
+        desc_mf = batched_mf_descriptor(mf)
+        desc_imf = batched_mf_descriptor(imf)
+    end
     @test desc_mf.n_fabs == Int(local_size(mf))
     @test length(desc_mf.entries) == desc_mf.n_fabs
     if desc_mf.n_fabs > 0
@@ -186,7 +212,6 @@ using LinearOperators: LinearOperator
         @test e1.arr[Int(vbx0[1]), Int(vbx0[2]), Int(vbx0[3]), 1] ==
             10.0 * vbx0[1] + vbx0[2] + 1.25
     end
-    desc_imf = batched_mf_descriptor(imf)
     @test desc_imf.n_fabs == Int(local_size(imf))
 
     raw_host = zeros(Float32, 3, 2, 1, 2)
@@ -234,6 +259,7 @@ using LinearOperators: LinearOperator
     end
     m_val_jl = tag_cells_by_value!(amr, 0, mf, 2.0; comp = 2, abs_val = true)
     m_val_cpp = AMReX.tag_cells_by_value_cpp!(amr, Int32(0), mf, 2.0, Int32(1), true)
+    sync_amrex_gpu_stream!()
     each_fab(m_val_jl; tiling = false) do mfi, vbx, jl_arr
         cpp_arr = iarray4(m_val_cpp, mfi)
         rx, ry, rz = bounds(vbx)
@@ -244,6 +270,7 @@ using LinearOperators: LinearOperator
 
     m_grad_jl = tag_cells_by_grad!(amr, 0, mf, 0.5; comp = 2)
     m_grad_cpp = AMReX.tag_cells_by_grad_cpp!(amr, Int32(0), mf, 0.5, Int32(1))
+    sync_amrex_gpu_stream!()
     each_fab(m_grad_jl; tiling = false) do mfi, vbx, jl_arr
         cpp_arr = iarray4(m_grad_cpp, mfi)
         rx, ry, rz = bounds(vbx)

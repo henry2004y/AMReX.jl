@@ -22,7 +22,7 @@ features:
   - title: Block-Structured Multi-Level AMR & Linear Solvers
     details: Manage hierarchical meshes via AmrCore with dynamic TagBoxArray error tagging, physical boundary conditions (BCRec / PhysBCFunct), YAFluxRegister / EdgeFluxRegister refluxing, and MLMG multi-level multigrid solvers (MLPoisson, MLABecLaplacian, MLNodeLaplacian).
   - title: MPI Parallelism, HDF5 & Checkpoint/Restart I/O
-    details: Ready out of the box with AMReX_jll (MPICH + HDF5) for N-level plotfiles, HDF5 plotfile/particle I/O, VisMF field checkpoints, and particle checkpoint/restart.
+    details: Ready out of the box via jlamrex_jll and AMReX_jll (MPICH + HDF5) for N-level plotfiles, HDF5 plotfile/particle I/O, VisMF field checkpoints, and particle checkpoint/restart.
 ---
 ```
 

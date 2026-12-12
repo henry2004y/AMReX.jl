@@ -1,38 +1,50 @@
 # GPU & Custom AMReX Builds
 
-By default, `AMReX.jl` links against `AMReX_jll`, which provides a prebuilt CPU + MPI `libamrex_3d`.
+By default, `AMReX.jl` loads prebuilt `libjlamrex` binaries from `jlamrex_jll` (linked against `AMReX_jll` with MPI + HDF5).
 
-## Switching to a Custom or GPU-Enabled AMReX Build
+## Prebuilt CUDA 13.2 vs. CPU Artifact Selection
 
-Using `Preferences.jl` and `Scratch.jl`, you can point `AMReX.jl` to any local installation of AMReX (for example, an AMReX library compiled with `-DAMReX_GPU_BACKEND=CUDA` or `-DAMReX_OMP=ON`, or against a system OpenMPI installation):
+On supported `x86_64-linux-gnu` systems with an NVIDIA GPU driver compatible with CUDA 13.2, `jlamrex_jll` automatically selects the prebuilt CUDA 13.2 artifact via `CUDA_Runtime_jll` platform augmentation (`is_gpu_build() == true`). Elsewhere, it selects the CPU + OpenMP + MPI build (`is_gpu_build() == false`).
+
+To force the CPU build on a machine that has an NVIDIA GPU, ensure `CUDA_Runtime_jll` is in your active environment's `Project.toml` and configure it via `Preferences.jl`:
+
+```julia
+using Pkg
+Pkg.add(["Preferences", "CUDA_Runtime_jll"])
+
+using Preferences, CUDA_Runtime_jll
+set_preferences!(CUDA_Runtime_jll, "version" => "none")
+```
+
+Clear the preference (or remove the `[CUDA_Runtime_jll]` block from `LocalPreferences.toml`) and restart Julia to restore automatic GPU selection.
+
+## Switching to a Custom `jlamrex` / AMReX Build
+
+If you need a custom AMReX configuration (for example, a specific CUDA architecture, single-precision `Float32` `Real`/`ParticleReal`, HIP/SYCL, or a system OpenMPI / Cray MPICH installation), build [`jlamrex`](https://github.com/henry2004y/jlamrex) manually with CMake against your local AMReX installation and point `AMReX.jl` at the resulting `libjlamrex` shared library via `Preferences.jl`:
 
 ```julia
 using AMReX
 
-# Point to a custom AMReX install prefix and compile the shim into Scratch.jl storage:
-AMReX.set_amrex_prefix!("/opt/amrex-cuda")
+# Point to a manually built libjlamrex shared library (writes LocalPreferences.toml; never invokes a compiler):
+AMReX.set_jlamrex_lib!("/opt/jlamrex/lib/libjlamrex.so")
 ```
 
-This writes a `LocalPreferences.toml` entry (`amrex_prefix`) in your active environment and invokes the configured C++ compiler (`ENV["CXX"]`, defaulting to `g++`) to compile `libamrex_jl_shim` into a `Scratch.jl` directory keyed by Julia version, AMReX prefix/artifact, `CxxWrap` prefix, compiler, and architecture, without writing into the package source tree or leaking `AMReX_jll` (`MPICH_jll`) RPATHs.
+Alternatively, you can override the JLL artifact path directly in `LocalPreferences.toml`:
 
-You may also point directly to a prebuilt shim shared library via `Preferences.set_preferences!(AMReX, "custom_shim_lib" => "/path/to/libamrex_jl_shim.so")`.
+```toml
+[jlamrex_jll]
+libjlamrex_path = "/opt/jlamrex/lib/libjlamrex.so"
+```
 
-To revert to the default `AMReX_jll` artifact at any time:
+To revert to the default `jlamrex_jll` artifact at any time (and restart Julia):
 
 ```julia
-AMReX.set_amrex_prefix!(nothing)
+AMReX.set_jlamrex_lib!(nothing)
 ```
 
 ## Single / Double Precision (`AMREX_REAL_TYPE` & `AMREX_PARTICLE_REAL_TYPE`)
 
-`AMReX.jl` compiles floating-point ABI bindings against compile-time `Float64` (`double`) or `Float32` (`float`) preferences matching the linked `libamrex_3d`:
-
-```julia
-AMReX.set_amrex_precision!(Float32)          # sets AMREX_REAL_TYPE (Float64 default)
-AMReX.set_amrex_particle_precision!(Float32) # sets AMREX_PARTICLE_REAL_TYPE (Float64 default)
-```
-
-Both helpers accept `Float32`, `Float64`, or `nothing` to revert to the default (`Float64`). Changing either preference invalidates and recompiles `AMReX.jl` automatically.
+`AMReX.jl` detects `sizeof(amrex::Real)` and `sizeof(amrex::ParticleReal)` directly from the loaded `libjlamrex` library at compile time and binds `AMREX_REAL_TYPE` (`amrex_real_type()`) and `AMREX_PARTICLE_REAL_TYPE` (`amrex_particle_real_type()`) to `Float64` or `Float32` automatically. Standard `jlamrex_jll` builds use `Float64` for both.
 
 ## GPU Runtime Options & Device Binding
 
@@ -43,6 +55,7 @@ AMReX.amrex_init(;
     use_parmparse = false,
     arena_init_size = 2 * 1024^3, # reserve 20%–30% VRAM when sharing with CuArray VDFs
     use_gpu_aware_mpi = false,    # set true only on CUDA-aware MPI builds
+    managed_arena = false,        # set true to back The_Arena with CUDA managed memory
 )
 ```
 

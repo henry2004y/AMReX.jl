@@ -40,7 +40,16 @@ const ACTIVE_AMREX_SUITES = filter(s -> should_run_suite(s[1], TEST_FILTERS), AM
 
 if !isempty(ACTIVE_AMREX_SUITES)
     if !amrex_initialized()
-        amrex_init(false)
+        if is_gpu_build()
+            amrex_init(;
+                use_parmparse = false,
+                managed_arena = true,
+                use_gpu_aware_mpi = false,
+                arena_init_size = 256 * 1024^2,
+            )
+        else
+            amrex_init(false)
+        end
     end
 
     try
@@ -58,9 +67,9 @@ if !isempty(ACTIVE_AMREX_SUITES)
 end
 
 function _find_mpiexec()
-    jll_sym = Symbol(AMReX.AMReX_jll.MPIPreferences.binary)
-    if isdefined(AMReX.AMReX_jll, jll_sym)
-        mpi_jll = getfield(AMReX.AMReX_jll, jll_sym)
+    jll_sym = Symbol(AMReX.jlamrex_jll.MPIPreferences.binary)
+    if isdefined(AMReX.jlamrex_jll, jll_sym)
+        mpi_jll = getfield(AMReX.jlamrex_jll, jll_sym)
         if isdefined(mpi_jll, :mpiexec)
             return mpi_jll.mpiexec()
         end
