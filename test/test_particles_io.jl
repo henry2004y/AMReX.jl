@@ -134,30 +134,36 @@ end
 
             # HDF5 ParticleContainer plotfile & checkpoint/restart roundtrip
             plt_h5_dir = joinpath(tmpdir, "plt_h5_00000")
-            write_plotfile_hdf5(plt_h5_dir, mf_dummy, g0; varnames = ["rho"], time = 0.0, step = 0)
-            @test isfile(joinpath(plt_h5_dir) * ".h5") || isdir(plt_h5_dir)
-            write_plotfile_hdf5(pc, plt_h5_dir, "particles")
-            @test isfile(joinpath(plt_h5_dir, "particles", "particles.h5"))
+            if has_hdf5()
+                write_plotfile_hdf5(plt_h5_dir, mf_dummy, g0; varnames = ["rho"], time = 0.0, step = 0)
+                @test isfile(joinpath(plt_h5_dir) * ".h5") || isdir(plt_h5_dir)
+                write_plotfile_hdf5(pc, plt_h5_dir, "particles")
+                @test isfile(joinpath(plt_h5_dir, "particles", "particles.h5"))
 
-            chk_h5_dir = joinpath(tmpdir, "chk_h5_00000")
-            checkpoint_hdf5(pc, chk_h5_dir, "particles")
-            @test isfile(joinpath(chk_h5_dir, "particles", "particles.h5"))
+                chk_h5_dir = joinpath(tmpdir, "chk_h5_00000")
+                checkpoint_hdf5(pc, chk_h5_dir, "particles")
+                @test isfile(joinpath(chk_h5_dir, "particles", "particles.h5"))
 
-            pc_h5_restored = ParticleContainer(amr; n_real = 4, n_int = 1)
-            restart_hdf5!(pc_h5_restored, chk_h5_dir, "particles")
-            @test total_number_of_particles(pc_h5_restored) == 60
-            each_particle_tile(pc_h5_restored, 0) do pti
-                np = num_particles(pti)
-                if np > 0
-                    w_vec = real_vec(pti, 1)
-                    ux_vec = real_vec(pti, 2)
-                    sup_vec = int_vec(pti, 1)
-                    idcpus = idcpu_vec(pti)
-                    @test all(isapprox.(w_vec, 1.25; atol = 1.0e-12))
-                    @test all(isapprox.(ux_vec, 2.0; atol = 1.0e-12))
-                    @test all(==(Int32(7)), sup_vec)
-                    @test all(is_valid_idcpu, idcpus)
+                pc_h5_restored = ParticleContainer(amr; n_real = 4, n_int = 1)
+                restart_hdf5!(pc_h5_restored, chk_h5_dir, "particles")
+                @test total_number_of_particles(pc_h5_restored) == 60
+                each_particle_tile(pc_h5_restored, 0) do pti
+                    np = num_particles(pti)
+                    if np > 0
+                        w_vec = real_vec(pti, 1)
+                        ux_vec = real_vec(pti, 2)
+                        sup_vec = int_vec(pti, 1)
+                        idcpus = idcpu_vec(pti)
+                        @test all(isapprox.(w_vec, 1.25; atol = 1.0e-12))
+                        @test all(isapprox.(ux_vec, 2.0; atol = 1.0e-12))
+                        @test all(==(Int32(7)), sup_vec)
+                        @test all(is_valid_idcpu, idcpus)
+                    end
                 end
+            else
+                @test_throws ErrorException write_plotfile_hdf5(
+                    plt_h5_dir, mf_dummy, g0; varnames = ["rho"], time = 0.0, step = 0,
+                )
             end
 
             # VisMF MultiFab checkpoint write/read roundtrip
@@ -196,9 +202,11 @@ end
             @test isdir(joinpath(plt3_dir, "Level_1"))
             @test isdir(joinpath(plt3_dir, "Level_2"))
 
-            plt3_h5 = joinpath(tmpdir, "plt_3lev_h5")
-            write_plotfile_hdf5(plt3_h5, mfs3, geoms3; varnames = ["u", "v"], time = 1.5, step = 1, ref_ratio = (2, 2, 2))
-            @test isfile(plt3_h5 * ".h5") || isdir(plt3_h5)
+            if has_hdf5()
+                plt3_h5 = joinpath(tmpdir, "plt_3lev_h5")
+                write_plotfile_hdf5(plt3_h5, mfs3, geoms3; varnames = ["u", "v"], time = 1.5, step = 1, ref_ratio = (2, 2, 2))
+                @test isfile(plt3_h5 * ".h5") || isdir(plt3_h5)
+            end
         end
     end
 end

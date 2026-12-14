@@ -27,6 +27,7 @@ const _SHIM_HANDLE = Ref{Ptr{Cvoid}}(C_NULL)
 
 # Cached C-ABI function pointers populated in __init__() for zero-allocation @ccall dispatch
 const _FN_IS_GPU_BUILD = Ref{Ptr{Cvoid}}(C_NULL)
+const _FN_HAS_HDF5 = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_IS_DEVICE_ACCESSIBLE = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_BOX_BOUNDS = Ref{Ptr{Cvoid}}(C_NULL)
 const _FN_JLMFI_RAW = Ref{Ptr{Cvoid}}(C_NULL)
@@ -193,6 +194,8 @@ const (AMREX_REAL_TYPE, AMREX_PARTICLE_REAL_TYPE) =
 
 function _resolve_c_symbols!(h::Ptr{Cvoid})
     _FN_IS_GPU_BUILD[] = Libdl.dlsym(h, :amrex_jl_is_gpu_build)
+    fn_hdf5 = Libdl.dlsym(h, :amrex_jl_has_hdf5; throw_error = false)
+    _FN_HAS_HDF5[] = fn_hdf5 === nothing ? C_NULL : fn_hdf5
     _FN_IS_DEVICE_ACCESSIBLE[] = Libdl.dlsym(h, :amrex_jl_is_device_accessible)
     _FN_BOX_BOUNDS[] = Libdl.dlsym(h, :amrex_jl_box_bounds)
     _FN_JLMFI_RAW[] = Libdl.dlsym(h, :amrex_jl_jlmfi_raw)
@@ -329,6 +332,16 @@ end
 Return `true` if the active `AMReX` C++ shim was compiled against a GPU-enabled AMReX (`AMREX_USE_GPU`).
 """
 @inline is_gpu_build()::Bool = (@ccall $(_FN_IS_GPU_BUILD[])()::UInt8) != 0
+
+"""
+    has_hdf5() -> Bool
+
+Return `true` if the active AMReX library was compiled with HDF5 support (`AMREX_USE_HDF5`).
+"""
+@inline function has_hdf5()::Bool
+    fn = _FN_HAS_HDF5[]
+    return fn == C_NULL ? !Sys.iswindows() : (@ccall $(fn)()::UInt8) != 0
+end
 
 """
     is_device_accessible(mf::JlMultiFab) -> Bool
@@ -553,7 +566,7 @@ Finalize the AMReX runtime and release global AMReX arenas and resources.
 function amrex_finalize end
 
 export amrex_init, amrex_init_with_options, ensure_amrex_init, amrex_initialized, amrex_finalize, set_omp_num_threads!
-export is_gpu_build, is_device_accessible, is_host_accessible, AMREX_REAL_TYPE, AMREX_PARTICLE_REAL_TYPE, amrex_real_type, amrex_particle_real_type
+export is_gpu_build, has_hdf5, is_device_accessible, is_host_accessible, AMREX_REAL_TYPE, AMREX_PARTICLE_REAL_TYPE, amrex_real_type, amrex_particle_real_type
 export amrex_gpu_device_id, amrex_gpu_aware_mpi, bind_cuda_device!, sync_amrex_gpu_stream!, amrex_gpu_stream_ptr
 export set_external_gpu_stream!, reset_external_gpu_stream!, with_external_gpu_stream, arena_free_unused!
 export pinned_multifab, pinned_imultifab, copy_mf_to_host!, copy_mf_to_device!

@@ -115,6 +115,15 @@ function write_plotfile(
     end
 end
 
+@inline function _require_hdf5()
+    has_hdf5() || throw(
+        ErrorException(
+            "AMReX was built without HDF5 support (`AMREX_USE_HDF5` is disabled on this platform).",
+        ),
+    )
+    return nothing
+end
+
 """
     write_plotfile_hdf5(filename::AbstractString, mf::JlMultiFab, geom::JlGeometry;
                         varnames::Vector{String}=String[], time::Real=0.0, step::Integer=0,
@@ -127,6 +136,7 @@ function write_plotfile_hdf5(
         varnames::Vector{String} = String[], time::Real = 0.0, step::Integer = 0,
         compression::AbstractString = "None@0"
     )
+    _require_hdf5()
     _ensure_plotfile_parent_dir(filename)
     csv = join(varnames, ",")
     write_single_level_plotfile_hdf5(String(filename), mf, csv, geom, Float64(time), Int32(step), String(compression))
@@ -153,6 +163,7 @@ function write_plotfile_hdf5(
         ref_ratio::Union{NTuple{3, Integer}, AbstractVector{<:NTuple{3, Integer}}} = (2, 2, 2),
         compression::AbstractString = "None@0"
     )
+    _require_hdf5()
     isempty(mfs) && throw(ArgumentError("mfs must not be empty"))
     _ensure_plotfile_parent_dir(filename)
     csv = join(varnames, ",")
@@ -176,6 +187,7 @@ function write_plotfile_hdf5(
         pc::JlParticleContainer, dir::AbstractString, name::AbstractString = "particles";
         compression::AbstractString = "None@0"
     )
+    _require_hdf5()
     write_plotfile_hdf5(pc, String(dir), String(name), String(compression))
     return dir
 end
@@ -190,6 +202,7 @@ function checkpoint_hdf5(
         pc::JlParticleContainer, dir::AbstractString, name::AbstractString = "particles";
         compression::AbstractString = "None@0"
     )
+    _require_hdf5()
     checkpoint_hdf5(pc, String(dir), String(name), String(compression))
     return dir
 end
@@ -209,4 +222,4 @@ restart!(pc::JlParticleContainer, dir::AbstractString) = restart!(pc, String(dir
 
 Restart particles in `pc` from an HDF5 particle checkpoint in `dir`.
 """
-restart_hdf5!(pc::JlParticleContainer, dir::AbstractString) = restart_hdf5!(pc, String(dir), "particles")
+restart_hdf5!(pc::JlParticleContainer, dir::AbstractString) = (_require_hdf5(); restart_hdf5!(pc, String(dir), "particles"))

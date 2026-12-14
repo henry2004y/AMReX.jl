@@ -161,6 +161,7 @@ number_of_particles_at_level
 ## Plotfile, HDF5 & `VisMF` Checkpoint/Restart I/O
 
 ```@docs
+has_hdf5
 write_plotfile
 write_plotfile_hdf5
 checkpoint_hdf5
