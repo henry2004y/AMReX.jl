@@ -2,6 +2,9 @@
 # Plotfile, HDF5 & VisMF Checkpoint/Restart High-Level Wrappers
 # ============================================================================
 
+@inline _amrex_path(p::AbstractString)::String =
+    Sys.iswindows() ? replace(String(p), '\\' => '/') : String(p)
+
 function _ensure_plotfile_parent_dir(filename::AbstractString)
     parent = Base.dirname(abspath(String(filename)))
     if amrex_initialized() && parallel_nprocs() > 1
@@ -48,7 +51,7 @@ function write_plotfile(
     )
     _ensure_plotfile_parent_dir(filename)
     csv = join(varnames, ",")
-    write_single_level_plotfile(String(filename), mf, csv, geom, Float64(time), Int32(step))
+    write_single_level_plotfile(_amrex_path(filename), mf, csv, geom, Float64(time), Int32(step))
     return filename
 end
 
@@ -76,10 +79,10 @@ function write_plotfile(
     csv = join(varnames, ",")
     if length(mfs) == 1
         st = step isa Integer ? Int32(step) : Int32(step[1])
-        write_single_level_plotfile(String(filename), mfs[1], csv, geoms[1], Float64(time), st)
+        write_single_level_plotfile(_amrex_path(filename), mfs[1], csv, geoms[1], Float64(time), st)
     else
         _stage_multilevel_plotfile!(mfs, geoms, step, ref_ratio)
-        write_staged_multilevel_plotfile(String(filename), csv, Float64(time))
+        write_staged_multilevel_plotfile(_amrex_path(filename), csv, Float64(time))
     end
     return filename
 end
@@ -139,7 +142,7 @@ function write_plotfile_hdf5(
     _require_hdf5()
     _ensure_plotfile_parent_dir(filename)
     csv = join(varnames, ",")
-    write_single_level_plotfile_hdf5(String(filename), mf, csv, geom, Float64(time), Int32(step), String(compression))
+    write_single_level_plotfile_hdf5(_amrex_path(filename), mf, csv, geom, Float64(time), Int32(step), String(compression))
     return filename
 end
 
@@ -169,10 +172,10 @@ function write_plotfile_hdf5(
     csv = join(varnames, ",")
     if length(mfs) == 1
         st = step isa Integer ? Int32(step) : Int32(step[1])
-        write_single_level_plotfile_hdf5(String(filename), mfs[1], csv, geoms[1], Float64(time), st, String(compression))
+        write_single_level_plotfile_hdf5(_amrex_path(filename), mfs[1], csv, geoms[1], Float64(time), st, String(compression))
     else
         _stage_multilevel_plotfile!(mfs, geoms, step, ref_ratio)
-        write_staged_multilevel_plotfile_hdf5(String(filename), csv, Float64(time), String(compression))
+        write_staged_multilevel_plotfile_hdf5(_amrex_path(filename), csv, Float64(time), String(compression))
     end
     return filename
 end
@@ -188,7 +191,7 @@ function write_plotfile_hdf5(
         compression::AbstractString = "None@0"
     )
     _require_hdf5()
-    write_plotfile_hdf5(pc, String(dir), String(name), String(compression))
+    write_plotfile_hdf5(pc, _amrex_path(dir), String(name), String(compression))
     return dir
 end
 
@@ -203,23 +206,90 @@ function checkpoint_hdf5(
         compression::AbstractString = "None@0"
     )
     _require_hdf5()
-    checkpoint_hdf5(pc, String(dir), String(name), String(compression))
+    checkpoint_hdf5(pc, _amrex_path(dir), String(name), String(compression))
     return dir
 end
 
-write_plotfile(pc::JlParticleContainer, dir::AbstractString) = write_plotfile(pc, String(dir), "particles")
-checkpoint(pc::JlParticleContainer, dir::AbstractString) = checkpoint(pc, String(dir), "particles")
+function write_plotfile(pc::JlParticleContainer, dir::AbstractString, name::AbstractString)
+    sdir = CxxWrap.StdString(_amrex_path(dir))
+    sname = CxxWrap.StdString(String(name))
+    GC.@preserve sdir sname begin
+        return write_plotfile(pc, CxxWrap.ConstCxxRef(sdir), CxxWrap.ConstCxxRef(sname))
+    end
+end
+write_plotfile(pc::JlParticleContainer, dir::AbstractString) = write_plotfile(pc, dir, "particles")
+
+function checkpoint(pc::JlParticleContainer, dir::AbstractString, name::AbstractString)
+    sdir = CxxWrap.StdString(_amrex_path(dir))
+    sname = CxxWrap.StdString(String(name))
+    GC.@preserve sdir sname begin
+        return checkpoint(pc, CxxWrap.ConstCxxRef(sdir), CxxWrap.ConstCxxRef(sname))
+    end
+end
+checkpoint(pc::JlParticleContainer, dir::AbstractString) = checkpoint(pc, dir, "particles")
 
 """
     restart!(pc::JlParticleContainer, dir::AbstractString, name::AbstractString="particles")
 
 Restart particles in `pc` from an AMReX particle checkpoint directory `joinpath(dir, name)`.
 """
-restart!(pc::JlParticleContainer, dir::AbstractString) = restart!(pc, String(dir), "particles")
+function restart!(pc::JlParticleContainer, dir::AbstractString, name::AbstractString)
+    sdir = CxxWrap.StdString(_amrex_path(dir))
+    sname = CxxWrap.StdString(String(name))
+    GC.@preserve sdir sname begin
+        return restart!(pc, CxxWrap.ConstCxxRef(sdir), CxxWrap.ConstCxxRef(sname))
+    end
+end
+restart!(pc::JlParticleContainer, dir::AbstractString) = restart!(pc, dir, "particles")
 
 """
     restart_hdf5!(pc::JlParticleContainer, dir::AbstractString, name::AbstractString="particles")
 
 Restart particles in `pc` from an HDF5 particle checkpoint in `dir`.
 """
-restart_hdf5!(pc::JlParticleContainer, dir::AbstractString) = (_require_hdf5(); restart_hdf5!(pc, String(dir), "particles"))
+function restart_hdf5!(pc::JlParticleContainer, dir::AbstractString, name::AbstractString)
+    _require_hdf5()
+    sdir = CxxWrap.StdString(_amrex_path(dir))
+    sname = CxxWrap.StdString(String(name))
+    GC.@preserve sdir sname begin
+        return restart_hdf5!(pc, CxxWrap.ConstCxxRef(sdir), CxxWrap.ConstCxxRef(sname))
+    end
+end
+restart_hdf5!(pc::JlParticleContainer, dir::AbstractString) = restart_hdf5!(pc, dir, "particles")
+
+"""
+    vismf_write(mf::JlMultiFab, name::AbstractString) -> Int64
+
+Write `mf` to a `VisMF` checkpoint at `name`, creating parent directories if needed.
+"""
+function vismf_write(mf::JlMultiFab, name::AbstractString)
+    _ensure_plotfile_parent_dir(name)
+    s = CxxWrap.StdString(_amrex_path(name))
+    GC.@preserve s begin
+        return vismf_write(mf, CxxWrap.ConstCxxRef(s))
+    end
+end
+
+"""
+    vismf_read!(mf::JlMultiFab, name::AbstractString)
+
+Read a `VisMF` checkpoint from `name` into `mf`.
+"""
+function vismf_read!(mf::JlMultiFab, name::AbstractString)
+    s = CxxWrap.StdString(_amrex_path(name))
+    GC.@preserve s begin
+        return vismf_read!(mf, CxxWrap.ConstCxxRef(s))
+    end
+end
+
+"""
+    vismf_exist(name::AbstractString) -> Bool
+
+Return `true` if a `VisMF` checkpoint exists at `name`.
+"""
+function vismf_exist(name::AbstractString)
+    s = CxxWrap.StdString(_amrex_path(name))
+    GC.@preserve s begin
+        return vismf_exist(CxxWrap.ConstCxxRef(s))
+    end
+end
