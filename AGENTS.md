@@ -16,7 +16,7 @@ See [README.md](./README.md) for the package overview, [docs/src/api.md](./docs/
 # Testing, docs, and benchmarks
 - Full test suite (`Aqua.jl` hygiene, single-rank unit suites, and 2-rank MPI subprocess [test/test_mpi.jl](./test/test_mpi.jl)): `julia --project=. -e 'using Pkg; Pkg.test()'`
 - Targeted test suites via `test_args` (e.g., `hygiene`, `geometry_box`, `multifab`, `mlmg`, `particles_io`, `utilities`, `mpi`): `julia --project=. -e 'using Pkg; Pkg.test(; test_args=["mlmg", "mpi"])'`
-- Direct 2-rank MPI run (prefix with `env -u LD_LIBRARY_PATH` on Linux to avoid `JLLWrappers` `CXXABI` mismatches on Julia 1.11):
+- Direct 2-rank MPI run (prefix with `env -u LD_LIBRARY_PATH` on Linux to avoid `JLLWrappers` `CXXABI` mismatches):
   `julia --project=. -e 'using AMReX; run(`$(AMReX.jlamrex_jll.MPICH_jll.mpiexec()) -n 2 env -u LD_LIBRARY_PATH $(Base.julia_cmd()) --project=. test/test_mpi.jl`)'`
 - Docs build (set `BUILD_VITEPRESS=false` to skip VitePress): `julia --project=docs -e 'using Pkg; Pkg.instantiate()'` then `julia --project=docs docs/make.jl`.
 - Benchmarks ([benchmark/benchmarks.jl](./benchmark/benchmarks.jl)): `benchpkg AMReX --rev=main,dirty` (`AirspeedVelocity.jl`).

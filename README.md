@@ -97,7 +97,7 @@ run(`$(AMReX.jlamrex_jll.MPICH_jll.mpiexec()) -n 2 env -u LD_LIBRARY_PATH $(Base
 '
 ```
 
-> **Note**: Prefixing the spawned Julia command with `env -u LD_LIBRARY_PATH` (or restoring your shell's `LD_LIBRARY_PATH`) prevents `JLLWrappers`'s `lib/julia` path from leaking into child Julia processes and causing `CXXABI` mismatches on Julia 1.11.
+> **Note**: Prefixing the spawned Julia command with `env -u LD_LIBRARY_PATH` (or restoring your shell's `LD_LIBRARY_PATH`) prevents `JLLWrappers`'s `lib/julia` path from leaking into child Julia processes and causing `CXXABI` mismatches.
 
 ## Running the Test Suite
 
