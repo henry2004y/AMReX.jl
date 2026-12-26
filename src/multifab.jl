@@ -424,11 +424,14 @@ function fill_boundary_nowait!(
 end
 
 """
-    parallel_copy!(dst, src, geom; scomp=0, dcomp=0, ncomp=n_comp(dst), snghost=0, dnghost=0)
+    parallel_copy!(dst, src, geom; scomp=0, dcomp=0, ncomp=n_comp(dst), snghost=0, dnghost=0,
+                   outer_to_inner=false)
 
 MPI-safe copy of `ncomp` components from `src` to `dst` across arbitrary `BoxArray` and
 `DistributionMapping` layouts, supporting isotropic or anisotropic `(ngx, ngy, ngz)` ghost counts.
-Works on both `JlMultiFab` and `JliMultiFab`.
+When `outer_to_inner = true`, copies layer-by-layer from the outermost requested ghost width down
+to valid cells (`ng = 0`) so valid cells and inner evolved ghosts always win over overlapping
+neighbor ghosts. Works on both `JlMultiFab` and `JliMultiFab`.
 """
 function parallel_copy!(
         dst::Union{JlMultiFab, JliMultiFab},
@@ -438,8 +441,35 @@ function parallel_copy!(
         dcomp::Integer = 0,
         ncomp::Integer = Int(n_comp(dst)),
         snghost::Union{Integer, NTuple{3, Integer}} = 0,
-        dnghost::Union{Integer, NTuple{3, Integer}} = 0
+        dnghost::Union{Integer, NTuple{3, Integer}} = 0,
+        outer_to_inner::Bool = false,
     )
+    if outer_to_inner
+        src_cap = min(Int(n_grow(src)), Int(n_grow(dst)))
+        if snghost isa Integer && dnghost isa Integer
+            sg_max = min(Int(snghost), Int(n_grow(src)))
+            dg = Int32(min(Int(dnghost), Int(n_grow(dst))))
+            for ng in sg_max:-1:0
+                parallel_copy_from!(
+                    dst, src, Int32(scomp), Int32(dcomp), Int32(ncomp),
+                    Int32(ng), dg, geom,
+                )
+            end
+        else
+            sg = snghost isa Integer ? (Int(snghost), Int(snghost), Int(snghost)) : Int.(snghost)
+            dg = dnghost isa Integer ? (Int(dnghost), Int(dnghost), Int(dnghost)) : Int.(dnghost)
+            sg_max = min(maximum(sg), src_cap)
+            for ng in sg_max:-1:0
+                parallel_copy_from_aniso!(
+                    dst, src, Int32(scomp), Int32(dcomp), Int32(ncomp),
+                    Int32(min(sg[1], ng)), Int32(min(sg[2], ng)), Int32(min(sg[3], ng)),
+                    Int32(dg[1]), Int32(dg[2]), Int32(dg[3]),
+                    geom,
+                )
+            end
+        end
+        return dst
+    end
     if snghost isa Integer && dnghost isa Integer
         parallel_copy_from!(
             dst, src, Int32(scomp), Int32(dcomp), Int32(ncomp),

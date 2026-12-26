@@ -580,7 +580,7 @@ function coarsened_multifab(
         ref_ratio::NTuple{3, Integer},
         ncomp::Integer, nghost::Union{Integer, NTuple{3, Integer}} = 0
     )
-    cba_on_fine = coarsen(fba, ref_ratio)
+    cba_on_fine = coarsen_box_array(fba, ref_ratio)
     return MultiFab(cba_on_fine, fdm, ncomp, nghost)
 end
 

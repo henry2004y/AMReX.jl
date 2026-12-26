@@ -28,6 +28,8 @@ prob_hi_tuple
 BoxArray
 nodal_box_array
 face_box_array
+uniqify
+coarsen_box_array
 DistributionMapping
 ```
 
@@ -55,6 +57,10 @@ plus!
 scale!
 saxpy!
 lincomb!
+ParallelAddPlan
+build_parallel_add_plan
+parallel_add!
+override_sync!
 ```
 
 ## Multi-Level `AmrCore`, Physical BCs & Dynamic Error Tagging
