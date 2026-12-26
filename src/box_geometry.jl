@@ -305,6 +305,80 @@ function nodal_box_array(ba::JlBoxArray; dirs::NTuple{3, Bool} = (true, true, tr
 end
 
 """
+    uniqify(ba::JlBoxArray) -> JlBoxArrayAllocated
+
+Materialize `ba` into a fresh `BoxArray` with its own `BARef` (`crseRatio == (1, 1, 1)`),
+eliminating lazy coarsening metadata that can cause asymmetric `ParallelCopy` / `SumBoundary`
+intersections across MPI ranks (mirrors AMReX `BoxArray::uniqify()`). Preserves box order
+and nodal/face/edge centering.
+"""
+function uniqify(ba::JlBoxArray)
+    n = Int(size(ba))
+    n == 0 && return JlBoxArray()
+    bx0 = get_box(ba, Int32(0))
+    nodal = (
+        Bool(is_nodal(bx0, Int32(0))),
+        Bool(is_nodal(bx0, Int32(1))),
+        Bool(is_nodal(bx0, Int32(2))),
+    )
+    any_nodal = nodal[1] || nodal[2] || nodal[3]
+    buf = Vector{Int32}(undef, 6 * n)
+    for i in 1:n
+        bx = get_box(ba, Int32(i - 1))
+        cbx = any_nodal ? enclosed_cells(bx) : bx
+        b = @ccall $(_FN_BOX_BOUNDS[])(cbx.cpp_object::Ptr{Cvoid})::_CBoxBounds
+        base = 6 * (i - 1)
+        @inbounds begin
+            buf[base + 1] = b.lo0
+            buf[base + 2] = b.lo1
+            buf[base + 3] = b.lo2
+            buf[base + 4] = b.hi0
+            buf[base + 5] = b.hi1
+            buf[base + 6] = b.hi2
+        end
+    end
+    out = GC.@preserve buf make_box_array_from_bounds(pointer(buf), Int64(n))
+    return any_nodal ? nodal_box_array(out; dirs = nodal) : out
+end
+
+"""
+    coarsen_box_array(ba::JlBoxArray, ref_ratio::Union{Integer, NTuple{3, Integer}}) -> JlBoxArrayAllocated
+
+Coarsen `ba` by `ref_ratio` and immediately materialize the resulting box coordinates into
+a fresh `BARef` (`crseRatio == (1, 1, 1)`), preserving box order and nodal centering.
+Prevents asymmetric CPC send/recv tags from lazy `BoxArray::coarsen()` in MPI communication.
+"""
+function coarsen_box_array(ba::JlBoxArray, rr::Union{Integer, NTuple{3, Integer}})
+    n = Int(size(ba))
+    n == 0 && return JlBoxArray()
+    rx, ry, rz = rr isa Integer ? (Int(rr), Int(rr), Int(rr)) : (Int(rr[1]), Int(rr[2]), Int(rr[3]))
+    bx0 = get_box(ba, Int32(0))
+    nodal = (
+        Bool(is_nodal(bx0, Int32(0))),
+        Bool(is_nodal(bx0, Int32(1))),
+        Bool(is_nodal(bx0, Int32(2))),
+    )
+    any_nodal = nodal[1] || nodal[2] || nodal[3]
+    buf = Vector{Int32}(undef, 6 * n)
+    for i in 1:n
+        bx = get_box(ba, Int32(i - 1))
+        cbx = any_nodal ? enclosed_cells(bx) : bx
+        b = @ccall $(_FN_BOX_BOUNDS[])(cbx.cpp_object::Ptr{Cvoid})::_CBoxBounds
+        base = 6 * (i - 1)
+        @inbounds begin
+            buf[base + 1] = Int32(fld(Int(b.lo0), rx))
+            buf[base + 2] = Int32(fld(Int(b.lo1), ry))
+            buf[base + 3] = Int32(fld(Int(b.lo2), rz))
+            buf[base + 4] = Int32(fld(Int(b.hi0), rx))
+            buf[base + 5] = Int32(fld(Int(b.hi1), ry))
+            buf[base + 6] = Int32(fld(Int(b.hi2), rz))
+        end
+    end
+    out = GC.@preserve buf make_box_array_from_bounds(pointer(buf), Int64(n))
+    return any_nodal ? nodal_box_array(out; dirs = nodal) : out
+end
+
+"""
     DistributionMapping(ba::JlBoxArray)
 
 Construct an AMReX `JlDistributionMapping` for `ba`.

@@ -572,6 +572,8 @@ export set_external_gpu_stream!, reset_external_gpu_stream!, with_external_gpu_s
 export pinned_multifab, pinned_imultifab, copy_mf_to_host!, copy_mf_to_device!
 export JlDenseBins, DenseBins, build_particle_bins!, num_bins, num_items, bin_offsets_view, bin_perm_view
 export OffsetDeviceArray4, DeviceSoATileViews, FabBatchEntry, BatchedMFDescriptor, batched_mf_descriptor
+include("multifab_comm.jl")
+
 export device_array4, device_iarray4, device_soa_views, device_bin_views, sync_julia_stream!, with_julia_stream
 export parallel_myproc, parallel_nprocs, parallel_ioprocessor, parallel_barrier
 export parallel_reduce_sum_real, parallel_reduce_max_real, parallel_reduce_min_real
@@ -584,7 +586,7 @@ export surrounding_nodes, enclosed_cells, grow, coarsen, refine, shift, intersec
 export JlRealBox, JlRealBoxAllocated, RealBox
 export JlGeometry, JlGeometryAllocated, Geometry, cell_size, inv_cell_size, prob_lo, prob_hi, domain, prob_domain, is_periodic
 export cell_sizes, inv_cell_sizes, prob_lo_tuple, prob_hi_tuple
-export JlBoxArray, JlBoxArrayAllocated, BoxArray, max_size!, convert_to_nodal, nodal_box_array, face_box_array, edge_box_array, get_box, contains_cell, coarsenable
+export JlBoxArray, JlBoxArrayAllocated, BoxArray, max_size!, convert_to_nodal, nodal_box_array, face_box_array, edge_box_array, get_box, contains_cell, coarsenable, uniqify, coarsen_box_array
 export JlDistributionMapping, JlDistributionMappingAllocated, DistributionMapping, get_rank, make_knapsack_dmap, make_sfc_dmap
 
 export JlMultiFab, JlMultiFabAllocated, MultiFab, JliMultiFab, JliMultiFabAllocated, iMultiFab
@@ -593,6 +595,7 @@ export n_comp, n_grow, local_size, box_array, dmap
 export allocate_cell_mf, allocate_face_mf, allocate_edge_mf, allocate_node_mf, allocate_cell_imf, allocate_node_imf
 export ScratchMultiFabPool, checkout_scratch_mf!, release_scratch_mf!, with_scratch_mf!, invalidate_scratch_pool!
 export set_val!, set_val_comp!, plus_val!, mult_val!, add_from!, copy_from!, parallel_copy_from!, parallel_copy!
+export ParallelAddPlan, build_parallel_add_plan, parallel_add!, override_sync!
 export copy!, plus!, scale!, saxpy!, lincomb!, dot_mf
 export fill_boundary!, fill_boundary_comp!, fill_boundary_nowait!, fill_boundary_finish!, sum_boundary!, sum_boundary_comp!
 export min_val, max_val, norm0, norm1, norm2, sum_val

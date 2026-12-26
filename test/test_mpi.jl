@@ -391,6 +391,40 @@ try
                 subtract_mean = false, reltol = 1.0e-10,
             )
             @test isfinite(norm2(sol_p, 0, geom_p))
+
+            # Cross-rank parallel_add!, override_sync!, and coarsen_box_array
+            ba_c_m = coarsen_box_array(ba, (2, 2, 2))
+            @test size(ba_c_m) == 2
+            dst_pa = MultiFab(ba, dm, 1, 0)
+            src_pa = MultiFab(ba, dm, 1, 2)
+            set_val!(dst_pa, 0.0)
+            set_val!(src_pa, 1.0)
+            plan_pa = build_parallel_add_plan(ba, dm, ba, dm, geom_per; snghost = 2, dnghost = 0)
+            parallel_add!(dst_pa, src_pa, plan_pa; ncomp = 1)
+            # Each box is 8x8x8, grown by 2 -> 12x12x12 = 1728; total over 2 boxes = 3456
+            @test sum_val(dst_pa, Int32(0), false) ≈ 3456.0
+
+            nmf_os = MultiFab(nba, dm, 1, 0)
+            set_val!(nmf_os, 0.0)
+            each_fab(nmf_os) do mfi, vbx, arr
+                gid = Float64(index(mfi) + 1)
+                rx, ry, rz = bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    arr[i, j, k, 1] = 50.0 * gid
+                end
+            end
+            override_sync!(nmf_os, geom_per)
+            each_fab(nmf_os) do _, vbx, arr
+                rx, _, _ = bounds(vbx)
+                if 8 in rx
+                    @test arr[8, 2, 2, 1] ≈ 50.0
+                end
+            end
+
+            # MPI-coordinated bounds check throws cleanly on all ranks without deadlocking
+            src_bad = MultiFab(ba, dm, 1, 0)
+            set_val!(src_bad, 1.0)
+            @test_throws BoundsError parallel_add!(dst_pa, src_bad, plan_pa; ncomp = 1)
         finally
             parallel_barrier()
             if parallel_ioprocessor()
