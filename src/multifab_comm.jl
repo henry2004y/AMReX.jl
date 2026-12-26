@@ -86,9 +86,36 @@ function build_parallel_add_plan(
     dom = domain(geom)
     drx, dry, drz = bounds(dom)
     dom_len = (Base.length(drx), Base.length(dry), Base.length(drz))
-    shx = Bool(is_periodic(geom, Int32(0))) ? (-dom_len[1], 0, dom_len[1]) : (0,)
-    shy = Bool(is_periodic(geom, Int32(1))) ? (-dom_len[2], 0, dom_len[2]) : (0,)
-    shz = Bool(is_periodic(geom, Int32(2))) ? (-dom_len[3], 0, dom_len[3]) : (0,)
+    smin = (
+        minimum(lo -> lo[1], src_los),
+        minimum(lo -> lo[2], src_los),
+        minimum(lo -> lo[3], src_los),
+    )
+    smax = (
+        maximum(hi -> hi[1], src_his),
+        maximum(hi -> hi[2], src_his),
+        maximum(hi -> hi[3], src_his),
+    )
+    dmin = (
+        minimum(lo -> lo[1], dst_los),
+        minimum(lo -> lo[2], dst_los),
+        minimum(lo -> lo[3], dst_los),
+    )
+    dmax = (
+        maximum(hi -> hi[1], dst_his),
+        maximum(hi -> hi[2], dst_his),
+        maximum(hi -> hi[3], dst_his),
+    )
+    shifts = ntuple(3) do d
+        if Bool(is_periodic(geom, Int32(d - 1))) && dom_len[d] > 0
+            m_lo = cld(dmin[d] - smax[d], dom_len[d])
+            m_hi = fld(dmax[d] - smin[d], dom_len[d])
+            m_lo <= m_hi ? [m * dom_len[d] for m in m_lo:m_hi] : Int[]
+        else
+            [0]
+        end
+    end
+    shx, shy, shz = shifts
 
     local_items = _PAddLocalItem[]
     send_by_rank = Dict{Int32, Vector{Tuple{Int, Int, Int, _PAddRemoteItem}}}()
@@ -186,6 +213,147 @@ function _build_local_view_map(mf::JlMultiFab)
     return views
 end
 
+function _validate_padd_rect(
+        views::Dict{Int32, Array4View{AMREX_REAL_TYPE}},
+        gid::Int32,
+        lo::NTuple{3, Int},
+        len::NTuple{3, Int},
+    )::Bool
+    haskey(views, gid) || return false
+    arr = views[gid]
+    @inbounds for d in 1:3
+        ax = axes(arr, d)
+        (lo[d] >= first(ax) && lo[d] + len[d] - 1 <= last(ax)) || return false
+    end
+    return true
+end
+
+function _validate_padd_plan_bounds(
+        src_views::Dict{Int32, Array4View{AMREX_REAL_TYPE}},
+        dst_views::Dict{Int32, Array4View{AMREX_REAL_TYPE}},
+        plan::ParallelAddPlan,
+    )
+    local_bad = Int64(0)
+    for it in plan.local_items
+        if !_validate_padd_rect(src_views, it.src_gid, it.src_lo, it.len) ||
+                !_validate_padd_rect(dst_views, it.dst_gid, it.dst_lo, it.len)
+            local_bad = Int64(1)
+            break
+        end
+    end
+    if local_bad == 0
+        for items in plan.send_items, it in items
+            if !_validate_padd_rect(src_views, it.gid, it.lo, it.len)
+                local_bad = Int64(1)
+                break
+            end
+            local_bad != 0 && break
+        end
+    end
+    if local_bad == 0
+        for items in plan.recv_items, it in items
+            if !_validate_padd_rect(dst_views, it.gid, it.lo, it.len)
+                local_bad = Int64(1)
+                break
+            end
+            local_bad != 0 && break
+        end
+    end
+    global_bad = parallel_nprocs() > 1 ? parallel_reduce_sum_long(local_bad) : local_bad
+    if global_bad > 0
+        throw(BoundsError("parallel_add! plan rectangle out of bounds for supplied MultiFab FAB axes"))
+    end
+    return nothing
+end
+
+function _parallel_add_host!(
+        dst::JlMultiFab,
+        src::JlMultiFab,
+        plan::ParallelAddPlan,
+        sc::Int,
+        dc::Int,
+        nc::Int,
+        tag::Integer,
+    )
+    nrecv = Base.length(plan.recv_ranks)
+    nsend = Base.length(plan.send_ranks)
+    do_mpi = (parallel_nprocs() > 1) && (nrecv > 0 || nsend > 0)
+    req_idx = 0
+
+    GC.@preserve dst src begin
+        src_views = _build_local_view_map(src)
+        dst_views = _build_local_view_map(dst)
+        _validate_padd_plan_bounds(src_views, dst_views, plan)
+
+        if do_mpi
+            ensure_requests!(plan.reqs, nrecv + nsend)
+            for r in 1:nrecv
+                buf = plan.recv_bufs[r]
+                need = plan.recv_npts[r] * nc
+                Base.length(buf) == need || resize!(buf, need)
+                req_idx += 1
+                parallel_irecv!(buf, plan.recv_ranks[r], tag, plan.reqs, req_idx; n = need)
+            end
+            for r in 1:nsend
+                buf = plan.send_bufs[r]
+                need = plan.send_npts[r] * nc
+                Base.length(buf) == need || resize!(buf, need)
+                pos = 0
+                @inbounds for it in plan.send_items[r]
+                    s_arr = src_views[it.gid]
+                    slo1, slo2, slo3 = it.lo
+                    lx, ly, lz = it.len
+                    for c in 1:nc
+                        cs = sc + c
+                        for dk in 0:(lz - 1), dj in 0:(ly - 1), di in 0:(lx - 1)
+                            pos += 1
+                            buf[pos] = Float64(s_arr[slo1 + di, slo2 + dj, slo3 + dk, cs])
+                        end
+                    end
+                end
+                req_idx += 1
+                parallel_isend!(buf, plan.send_ranks[r], tag, plan.reqs, req_idx; n = need)
+            end
+        end
+
+        @inbounds for it in plan.local_items
+            s_arr = src_views[it.src_gid]
+            d_arr = dst_views[it.dst_gid]
+            slo1, slo2, slo3 = it.src_lo
+            dlo1, dlo2, dlo3 = it.dst_lo
+            lx, ly, lz = it.len
+            for c in 1:nc
+                cs = sc + c
+                cd = dc + c
+                for dk in 0:(lz - 1), dj in 0:(ly - 1), di in 0:(lx - 1)
+                    d_arr[dlo1 + di, dlo2 + dj, dlo3 + dk, cd] += s_arr[slo1 + di, slo2 + dj, slo3 + dk, cs]
+                end
+            end
+        end
+
+        if do_mpi
+            parallel_waitall!(plan.reqs, req_idx)
+            for r in 1:nrecv
+                buf = plan.recv_bufs[r]
+                pos = 0
+                @inbounds for it in plan.recv_items[r]
+                    d_arr = dst_views[it.gid]
+                    dlo1, dlo2, dlo3 = it.lo
+                    lx, ly, lz = it.len
+                    for c in 1:nc
+                        cd = dc + c
+                        for dk in 0:(lz - 1), dj in 0:(ly - 1), di in 0:(lx - 1)
+                            pos += 1
+                            d_arr[dlo1 + di, dlo2 + dj, dlo3 + dk, cd] += AMREX_REAL_TYPE(buf[pos])
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return dst
+end
+
 """
     parallel_add!(dst::JlMultiFab, src::JlMultiFab, plan::ParallelAddPlan;
                   scomp=0, dcomp=0, ncomp=n_comp(dst), tag=9100)
@@ -194,7 +362,8 @@ end
 
 MPI-safe additive accumulation `dst += src` across arbitrary `BoxArray` and `DistributionMapping`
 layouts with overlapping source/destination ghost halos and periodic wrap-around (mirrors
-AMReX `MultiFab::ParallelAdd`).
+AMReX `MultiFab::ParallelAdd`). On non-host-accessible GPU MultiFabs, automatically stages
+through pinned host memory.
 """
 function parallel_add!(
         dst::JlMultiFab,
@@ -214,78 +383,38 @@ function parallel_add!(
         throw(BoundsError("parallel_add! dcomp=$dc, ncomp=$nc out of bounds for dst with $(n_comp(dst)) components"))
     nc == 0 && return dst
 
-    src_views = _build_local_view_map(src)
-    dst_views = _build_local_view_map(dst)
-
-    nrecv = Base.length(plan.recv_ranks)
-    nsend = Base.length(plan.send_ranks)
-    do_mpi = (parallel_nprocs() > 1) && (nrecv > 0 || nsend > 0)
-    req_idx = 0
-
-    if do_mpi
-        ensure_requests!(plan.reqs, nrecv + nsend)
-        for r in 1:nrecv
-            buf = plan.recv_bufs[r]
-            need = plan.recv_npts[r] * nc
-            Base.length(buf) == need || resize!(buf, need)
-            req_idx += 1
-            parallel_irecv!(buf, plan.recv_ranks[r], tag, plan.reqs, req_idx; n = need)
-        end
-        for r in 1:nsend
-            buf = plan.send_bufs[r]
-            need = plan.send_npts[r] * nc
-            Base.length(buf) == need || resize!(buf, need)
-            pos = 0
-            @inbounds for it in plan.send_items[r]
-                s_arr = src_views[it.gid]
-                slo1, slo2, slo3 = it.lo
-                lx, ly, lz = it.len
-                for c in 1:nc
-                    cs = sc + c
-                    for dk in 0:(lz - 1), dj in 0:(ly - 1), di in 0:(lx - 1)
-                        pos += 1
-                        buf[pos] = Float64(s_arr[slo1 + di, slo2 + dj, slo3 + dk, cs])
-                    end
-                end
-            end
-            req_idx += 1
-            parallel_isend!(buf, plan.send_ranks[r], tag, plan.reqs, req_idx; n = need)
-        end
+    src_host = is_host_accessible(src)
+    dst_host = is_host_accessible(dst)
+    if src_host && dst_host
+        is_gpu_build() && sync_amrex_gpu_stream!()
+        return _parallel_add_host!(dst, src, plan, sc, dc, nc, tag)
     end
 
-    @inbounds for it in plan.local_items
-        s_arr = src_views[it.src_gid]
-        d_arr = dst_views[it.dst_gid]
-        slo1, slo2, slo3 = it.src_lo
-        dlo1, dlo2, dlo3 = it.dst_lo
-        lx, ly, lz = it.len
-        for c in 1:nc
-            cs = sc + c
-            cd = dc + c
-            for dk in 0:(lz - 1), dj in 0:(ly - 1), di in 0:(lx - 1)
-                d_arr[dlo1 + di, dlo2 + dj, dlo3 + dk, cd] += s_arr[slo1 + di, slo2 + dj, slo3 + dk, cs]
-            end
-        end
+    h_src = if src_host
+        src
+    else
+        hs = pinned_multifab(src; ncomp = nc)
+        copy_mf_to_host!(hs, src; scomp = sc, dcomp = 0, ncomp = nc, nghost = -1, sync = true)
+        hs
     end
-
-    if do_mpi
-        parallel_waitall!(plan.reqs, req_idx)
-        for r in 1:nrecv
-            buf = plan.recv_bufs[r]
-            pos = 0
-            @inbounds for it in plan.recv_items[r]
-                d_arr = dst_views[it.gid]
-                dlo1, dlo2, dlo3 = it.lo
-                lx, ly, lz = it.len
-                for c in 1:nc
-                    cd = dc + c
-                    for dk in 0:(lz - 1), dj in 0:(ly - 1), di in 0:(lx - 1)
-                        pos += 1
-                        d_arr[dlo1 + di, dlo2 + dj, dlo3 + dk, cd] += AMREX_REAL_TYPE(buf[pos])
-                    end
-                end
-            end
-        end
+    h_dst = if dst_host
+        dst
+    else
+        hd = pinned_multifab(dst; ncomp = nc)
+        copy_mf_to_host!(hd, dst; scomp = dc, dcomp = 0, ncomp = nc, nghost = -1, sync = true)
+        hd
+    end
+    sc_eff = src_host ? sc : 0
+    dc_eff = dst_host ? dc : 0
+    if src_host && is_gpu_build()
+        sync_amrex_gpu_stream!()
+    end
+    if dst_host && is_gpu_build()
+        sync_amrex_gpu_stream!()
+    end
+    _parallel_add_host!(h_dst, h_src, plan, sc_eff, dc_eff, nc, tag)
+    if !dst_host
+        copy_mf_to_device!(dst, h_dst; scomp = 0, dcomp = dc, ncomp = nc, nghost = -1, sync = true)
     end
     return dst
 end
@@ -338,29 +467,53 @@ function override_sync!(
         fill_boundary_comp!(mf, Int32(sc), Int32(nc), geom)
         return mf
     end
-    ng = Int32(n_grow(mf))
-    each_fab(mf) do mfi, vbx, arr
-        st_arr = iarray4(status_imf, mfi)
-        rx, ry, rz = bounds(vbx)
-        @inbounds for c in (sc + 1):(sc + nc), k in rz, j in ry, i in rx
-            if !is_owner_fn(st_arr[i, j, k, 1])
-                arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
-            end
-        end
-    end
-    # Zero any non-zero ghosts before SumBoundary so ghost cells never contribute twice.
-    if ng > 0
-        each_fab(mf) do _, vbx, arr
-            rx, ry, rz = bounds(vbx)
-            ax, ay, az = axes(arr, 1), axes(arr, 2), axes(arr, 3)
-            ilo, ihi = first(rx), last(rx)
-            jlo, jhi = first(ry), last(ry)
-            klo, khi = first(rz), last(rz)
-            @inbounds for c in (sc + 1):(sc + nc), k in az, j in ay, i in ax
-                if i < ilo || i > ihi || j < jlo || j > jhi || k < klo || k > khi
-                    arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+    mf_host = is_host_accessible(mf)
+    st_host = is_host_accessible(status_imf)
+    if mf_host && st_host
+        is_gpu_build() && sync_amrex_gpu_stream!()
+        GC.@preserve mf status_imf begin
+            each_fab(mf) do mfi, vbx, arr
+                st_arr = iarray4(status_imf, mfi)
+                rx, ry, rz = bounds(vbx)
+                @inbounds for c in (sc + 1):(sc + nc), k in rz, j in ry, i in rx
+                    if !is_owner_fn(st_arr[i, j, k, 1])
+                        arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+                    end
                 end
             end
+        end
+    else
+        h_mf = if mf_host
+            mf
+        else
+            hm = pinned_multifab(mf; ncomp = nc, nghost = 0)
+            copy_mf_to_host!(hm, mf; scomp = sc, dcomp = 0, ncomp = nc, nghost = 0, sync = true)
+            hm
+        end
+        h_st = if st_host
+            status_imf
+        else
+            hs = pinned_imultifab(status_imf; ncomp = 1, nghost = 0)
+            copy_mf_to_host!(hs, status_imf; scomp = 0, dcomp = 0, ncomp = 1, nghost = 0, sync = true)
+            hs
+        end
+        if (mf_host || st_host) && is_gpu_build()
+            sync_amrex_gpu_stream!()
+        end
+        sc_eff = mf_host ? sc : 0
+        GC.@preserve h_mf h_st begin
+            each_fab(h_mf) do mfi, vbx, arr
+                st_arr = iarray4(h_st, mfi)
+                rx, ry, rz = bounds(vbx)
+                @inbounds for c in (sc_eff + 1):(sc_eff + nc), k in rz, j in ry, i in rx
+                    if !is_owner_fn(st_arr[i, j, k, 1])
+                        arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+                    end
+                end
+            end
+        end
+        if !mf_host
+            copy_mf_to_device!(mf, h_mf; scomp = 0, dcomp = sc, ncomp = nc, nghost = 0, sync = true)
         end
     end
     sum_boundary_comp!(mf, Int32(sc), Int32(nc), Int32(0), Int32(0), geom)
@@ -396,72 +549,97 @@ function override_sync!(
     dom = domain(geom)
     drx, dry, drz = bounds(dom)
     dom_len = (Base.length(drx), Base.length(dry), Base.length(drz))
-    shx = Bool(is_periodic(geom, Int32(0))) ? (-dom_len[1], 0, dom_len[1]) : (0,)
-    shy = Bool(is_periodic(geom, Int32(1))) ? (-dom_len[2], 0, dom_len[2]) : (0,)
-    shz = Bool(is_periodic(geom, Int32(2))) ? (-dom_len[3], 0, dom_len[3]) : (0,)
+    bmin = (
+        minimum(lo -> lo[1], los),
+        minimum(lo -> lo[2], los),
+        minimum(lo -> lo[3], los),
+    )
+    bmax = (
+        maximum(hi -> hi[1], his),
+        maximum(hi -> hi[2], his),
+        maximum(hi -> hi[3], his),
+    )
+    shifts = ntuple(3) do d
+        if Bool(is_periodic(geom, Int32(d - 1))) && dom_len[d] > 0
+            m_lo = cld(bmin[d] - bmax[d], dom_len[d])
+            m_hi = fld(bmax[d] - bmin[d], dom_len[d])
+            m_lo <= m_hi ? [m * dom_len[d] for m in m_lo:m_hi] : Int[]
+        else
+            [0]
+        end
+    end
+    shx, shy, shz = shifts
 
     # First-box canonical ownership across all boxes and periodic images.
-    each_fab(mf) do mfi, vbx, arr
-        b = Int(index(mfi)) + 1
-        rx, ry, rz = bounds(vbx)
-        ilo, ihi = first(rx), last(rx)
-        jlo, jhi = first(ry), last(ry)
-        klo, khi = first(rz), last(rz)
-        # Zero ghosts so SumBoundary sums only owned valid nodes.
-        ax, ay, az = axes(arr, 1), axes(arr, 2), axes(arr, 3)
-        @inbounds for c in (sc + 1):(sc + nc), k in az, j in ay, i in ax
-            if i < ilo || i > ihi || j < jlo || j > jhi || k < klo || k > khi
-                arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
-            end
-        end
-        # Exclude periodic high-face duplicates on the same box.
-        @inbounds for d in 1:3
-            Bool(is_periodic(geom, Int32(d - 1))) || continue
-            dhi_n = d == 1 ? last(drx) + 1 : (d == 2 ? last(dry) + 1 : last(drz) + 1)
-            dlo_n = d == 1 ? first(drx) : (d == 2 ? first(dry) : first(drz))
-            if (d == 1 ? (ihi == dhi_n && ilo == dlo_n) : d == 2 ? (jhi == dhi_n && jlo == dlo_n) : (khi == dhi_n && klo == dlo_n))
-                ir = d == 1 ? (dhi_n:dhi_n) : rx
-                jr = d == 2 ? (dhi_n:dhi_n) : ry
-                kr = d == 3 ? (dhi_n:dhi_n) : rz
-                for c in (sc + 1):(sc + nc), k in kr, j in jr, i in ir
-                    arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+    mf_host = is_host_accessible(mf)
+    h_mf = if mf_host
+        is_gpu_build() && sync_amrex_gpu_stream!()
+        mf
+    else
+        hm = pinned_multifab(mf; ncomp = nc, nghost = 0)
+        copy_mf_to_host!(hm, mf; scomp = sc, dcomp = 0, ncomp = nc, nghost = 0, sync = true)
+        hm
+    end
+    sc_eff = mf_host ? sc : 0
+    GC.@preserve h_mf begin
+        each_fab(h_mf) do mfi, vbx, arr
+            b = Int(index(mfi)) + 1
+            rx, ry, rz = bounds(vbx)
+            ilo, ihi = first(rx), last(rx)
+            jlo, jhi = first(ry), last(ry)
+            klo, khi = first(rz), last(rz)
+            # Exclude periodic high-face duplicates on the same box.
+            @inbounds for d in 1:3
+                Bool(is_periodic(geom, Int32(d - 1))) || continue
+                dhi_n = d == 1 ? last(drx) + 1 : (d == 2 ? last(dry) + 1 : last(drz) + 1)
+                dlo_n = d == 1 ? first(drx) : (d == 2 ? first(dry) : first(drz))
+                if (d == 1 ? (ihi == dhi_n && ilo == dlo_n) : d == 2 ? (jhi == dhi_n && jlo == dlo_n) : (khi == dhi_n && klo == dlo_n))
+                    ir = d == 1 ? (dhi_n:dhi_n) : rx
+                    jr = d == 2 ? (dhi_n:dhi_n) : ry
+                    kr = d == 3 ? (dhi_n:dhi_n) : rz
+                    for c in (sc_eff + 1):(sc_eff + nc), k in kr, j in jr, i in ir
+                        arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+                    end
                 end
             end
-        end
-        # Zero intersections with any earlier box b2 < b (including periodic images).
-        @inbounds for b2 in 1:(b - 1)
-            lo2 = los[b2]
-            hi2 = his[b2]
-            for sz in shz, sy in shy, sx in shx
-                oi0 = max(ilo, lo2[1] + sx); oi1 = min(ihi, hi2[1] + sx)
-                oi0 > oi1 && continue
-                oj0 = max(jlo, lo2[2] + sy); oj1 = min(jhi, hi2[2] + sy)
-                oj0 > oj1 && continue
-                ok0 = max(klo, lo2[3] + sz); ok1 = min(khi, hi2[3] + sz)
-                ok0 > ok1 && continue
-                for c in (sc + 1):(sc + nc), k in ok0:ok1, j in oj0:oj1, i in oi0:oi1
-                    arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+            # Zero intersections with any earlier box b2 < b (including periodic images).
+            @inbounds for b2 in 1:(b - 1)
+                lo2 = los[b2]
+                hi2 = his[b2]
+                for sz in shz, sy in shy, sx in shx
+                    oi0 = max(ilo, lo2[1] + sx); oi1 = min(ihi, hi2[1] + sx)
+                    oi0 > oi1 && continue
+                    oj0 = max(jlo, lo2[2] + sy); oj1 = min(jhi, hi2[2] + sy)
+                    oj0 > oj1 && continue
+                    ok0 = max(klo, lo2[3] + sz); ok1 = min(khi, hi2[3] + sz)
+                    ok0 > ok1 && continue
+                    for c in (sc_eff + 1):(sc_eff + nc), k in ok0:ok1, j in oj0:oj1, i in oi0:oi1
+                        arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+                    end
+                end
+            end
+            # Also zero periodic image self-overlaps on box b where the shifted high face hits low face (keep lower coordinate).
+            @inbounds for d in 1:3
+                Bool(is_periodic(geom, Int32(d - 1))) || continue
+                dlen = dom_len[d]
+                if d == 1 && (ihi - ilo) >= dlen
+                    for c in (sc_eff + 1):(sc_eff + nc), k in rz, j in ry, i in (ilo + dlen):ihi
+                        arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+                    end
+                elseif d == 2 && (jhi - jlo) >= dlen
+                    for c in (sc_eff + 1):(sc_eff + nc), k in rz, j in (jlo + dlen):jhi, i in rx
+                        arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+                    end
+                elseif d == 3 && (khi - klo) >= dlen
+                    for c in (sc_eff + 1):(sc_eff + nc), k in (klo + dlen):khi, j in ry, i in rx
+                        arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
+                    end
                 end
             end
         end
-        # Also zero periodic image self-overlaps on box b where the shifted high face hits low face (keep lower coordinate).
-        @inbounds for d in 1:3
-            Bool(is_periodic(geom, Int32(d - 1))) || continue
-            dlen = dom_len[d]
-            if d == 1 && (ihi - ilo) >= dlen
-                for c in (sc + 1):(sc + nc), k in rz, j in ry, i in (ilo + dlen):ihi
-                    arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
-                end
-            elseif d == 2 && (jhi - jlo) >= dlen
-                for c in (sc + 1):(sc + nc), k in rz, j in (jlo + dlen):jhi, i in rx
-                    arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
-                end
-            elseif d == 3 && (khi - klo) >= dlen
-                for c in (sc + 1):(sc + nc), k in (klo + dlen):khi, j in ry, i in rx
-                    arr[i, j, k, c] = zero(AMREX_REAL_TYPE)
-                end
-            end
-        end
+    end
+    if !mf_host
+        copy_mf_to_device!(mf, h_mf; scomp = 0, dcomp = sc, ncomp = nc, nghost = 0, sync = true)
     end
     sum_boundary_comp!(mf, Int32(sc), Int32(nc), Int32(0), Int32(0), geom)
     fill_boundary_comp!(mf, Int32(sc), Int32(nc), geom)

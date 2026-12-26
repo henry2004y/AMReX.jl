@@ -445,10 +445,21 @@ function parallel_copy!(
         outer_to_inner::Bool = false,
     )
     if outer_to_inner
-        src_cap = min(Int(n_grow(src)), Int(n_grow(dst)))
-        if snghost isa Integer && dnghost isa Integer
-            sg_max = min(Int(snghost), Int(n_grow(src)))
-            dg = Int32(min(Int(dnghost), Int(n_grow(dst))))
+        src_ng = (
+            Int(n_grow(src, Int32(0))),
+            Int(n_grow(src, Int32(1))),
+            Int(n_grow(src, Int32(2))),
+        )
+        dst_ng = (
+            Int(n_grow(dst, Int32(0))),
+            Int(n_grow(dst, Int32(1))),
+            Int(n_grow(dst, Int32(2))),
+        )
+        if snghost isa Integer && dnghost isa Integer &&
+                src_ng[1] == src_ng[2] == src_ng[3] &&
+                dst_ng[1] == dst_ng[2] == dst_ng[3]
+            sg_max = min(Int(snghost), src_ng[1])
+            dg = Int32(min(Int(dnghost), dst_ng[1]))
             for ng in sg_max:-1:0
                 parallel_copy_from!(
                     dst, src, Int32(scomp), Int32(dcomp), Int32(ncomp),
@@ -458,12 +469,14 @@ function parallel_copy!(
         else
             sg = snghost isa Integer ? (Int(snghost), Int(snghost), Int(snghost)) : Int.(snghost)
             dg = dnghost isa Integer ? (Int(dnghost), Int(dnghost), Int(dnghost)) : Int.(dnghost)
-            sg_max = min(maximum(sg), src_cap)
+            sg_eff = (min(sg[1], src_ng[1]), min(sg[2], src_ng[2]), min(sg[3], src_ng[3]))
+            dg_eff = (min(dg[1], dst_ng[1]), min(dg[2], dst_ng[2]), min(dg[3], dst_ng[3]))
+            sg_max = max(sg_eff[1], sg_eff[2], sg_eff[3])
             for ng in sg_max:-1:0
                 parallel_copy_from_aniso!(
                     dst, src, Int32(scomp), Int32(dcomp), Int32(ncomp),
-                    Int32(min(sg[1], ng)), Int32(min(sg[2], ng)), Int32(min(sg[3], ng)),
-                    Int32(dg[1]), Int32(dg[2]), Int32(dg[3]),
+                    Int32(min(sg_eff[1], ng)), Int32(min(sg_eff[2], ng)), Int32(min(sg_eff[3], ng)),
+                    Int32(dg_eff[1]), Int32(dg_eff[2]), Int32(dg_eff[3]),
                     geom,
                 )
             end

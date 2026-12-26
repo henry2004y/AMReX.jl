@@ -420,6 +420,11 @@ try
                     @test arr[8, 2, 2, 1] ≈ 50.0
                 end
             end
+
+            # MPI-coordinated bounds check throws cleanly on all ranks without deadlocking
+            src_bad = MultiFab(ba, dm, 1, 0)
+            set_val!(src_bad, 1.0)
+            @test_throws BoundsError parallel_add!(dst_pa, src_bad, plan_pa; ncomp = 1)
         finally
             parallel_barrier()
             if parallel_ioprocessor()
