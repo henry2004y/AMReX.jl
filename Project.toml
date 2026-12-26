@@ -1,6 +1,6 @@
 name = "AMReX"
 uuid = "a8c90f12-3b4e-4d5a-9c1e-7f8a2b3c4d5e"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["Hongyang Zhou"]
 
 [deps]
